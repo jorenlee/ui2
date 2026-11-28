@@ -1,6 +1,39 @@
 <template>
-  <div class="lg:pt-20 pt-14">
-    <div class="relative">
+  <div>
+    <div v-if="bannerTitle">
+      <div class="relative">
+        <img
+          src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/about.jpg"
+          class="align-top w-full h-auto lg:object-fill lg:block hidden"
+        />
+        <img
+          src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/lsu-public-images/banners/enrollment/enrollmentbg-mobile-lower-size.png"
+          class="align-top w-full lg:hidden block"
+        />
+        <div class="absolute top-1/2 transform -translate-y-1/2 w-full pointer-events-none">
+          <h1
+            class="lg:block hidden font-bold uppercase text-white lg:text-2xl text-lg w-11/12 mx-auto"
+          >
+            {{ bannerTitle }}
+          </h1>
+        </div>
+      </div>
+      <div class="shadow-lg bg-white">
+        <div class="w-11/12 mx-auto flex justify-between">
+          <ul class="flex lasalle-green-text capitalize text-xs pt-2.5 pb-2.5">
+            <li>
+              <a href="/" class="mr-1"> Home </a>
+            </li>
+            <li v-for="(item, index) in breadcrumbItems" :key="index">
+              <i class="fas fa-caret-right mr-1"></i>
+              <a :href="item.url" class="mr-1"> {{ item.label }} </a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div v-else class="lg:pt-20 pt-14 relative">
       <div class="shadow-lg text-green-700">
         <div class="lg:flex justify-between border-b border-gray-200 lg:pl-5">
           <!-- Breadcrumb Navigation -->
@@ -61,6 +94,13 @@ defineProps({
     type: Array,
     required: false,
     default: () => [],
+  },
+
+  // Optional banner title to render the classic LSU banner + breadcrumb bar
+  bannerTitle: {
+    type: String,
+    required: false,
+    default: "",
   },
 });
 </script>

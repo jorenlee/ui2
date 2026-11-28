@@ -17,7 +17,7 @@ const form = ref({
   name: '',
   idNumber: '',
   email: '',
-  contactNumber: '',
+  contactNumber: '+63',
   category: 'Lasallian Partner',
   organizer: '',
   organizerCustom: '',
@@ -291,6 +291,36 @@ function formatFriendlyDate(dateStr) {
 }
 
 // ==========================================
+// PHONE NUMBER (+63) FORMATTING & VALIDATION
+// ==========================================
+const phPhoneRegex = /^\+639\d{9}$/;
+
+const isContactValid = computed(() => phPhoneRegex.test(form.value.contactNumber));
+
+function onContactInput(e) {
+  let raw = (e?.target?.value ?? form.value.contactNumber ?? '').trim();
+
+  // Normalize pasted/typed formats: +639..., 639..., 09..., 9...
+  if (raw.startsWith('+63')) {
+    raw = raw.slice(3);
+  } else if (raw.startsWith('63') && raw.length > 2) {
+    raw = raw.slice(2);
+  }
+
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
+  }
+  digits = digits.slice(0, 10);
+
+  const formatted = `+63${digits}`;
+  form.value.contactNumber = formatted;
+  if (e?.target && e.target.value !== formatted) {
+    e.target.value = formatted;
+  }
+}
+
+// ==========================================
 // VALIDATION (3-step)
 // ==========================================
 const errorMessage = ref('');
@@ -306,7 +336,14 @@ function validateStep(step) {
     if (!form.value.name.trim()) { errorMessage.value = 'Please enter your Full Name.'; return false; }
     if (!form.value.idNumber.trim()) { errorMessage.value = 'Please enter your ID Number (or NA for External Client).'; return false; }
     if (!form.value.email.trim()) { errorMessage.value = 'Please enter your Active Email address.'; return false; }
-    if (!form.value.contactNumber.trim()) { errorMessage.value = 'Please enter your Contact Number.'; return false; }
+    if (!form.value.contactNumber.trim() || form.value.contactNumber.trim() === '+63') {
+      errorMessage.value = 'Please enter your Contact Number.';
+      return false;
+    }
+    if (!phPhoneRegex.test(form.value.contactNumber.trim())) {
+      errorMessage.value = 'Please enter a valid Philippine mobile number (e.g. +639210689089).';
+      return false;
+    }
     if (!form.value.organizer) { errorMessage.value = 'Please select the Event Organizer / Institutional Entity.'; return false; }
     if (form.value.organizer === 'Other' && !form.value.organizerCustom.trim()) {
       errorMessage.value = 'Please specify the exact Organizer / Department / Group.';
@@ -411,7 +448,128 @@ function copyTrackingId() {
   }
 }
 
-function printReceipt() { window.print(); }
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function printReceipt() {
+  if (!process.client) return;
+
+  const organizerName = form.value.organizer === 'Other' ? form.value.organizerCustom : form.value.organizer;
+  const equipmentItems = [
+    ...form.value.selectedEquipment,
+    ...(form.value.customEquipment?.trim() ? [form.value.customEquipment.trim()] : []),
+  ];
+  const equipmentHtml = equipmentItems.length
+    ? `<tr>
+        <td class="label">Equipment (${equipmentItems.length})</td>
+        <td class="val">${equipmentItems.map(eq => `<span class="chip">${escapeHtml(eq)}</span>`).join(' ')}</td>
+      </tr>`
+    : '';
+
+  const printedAt = new Date().toLocaleString('en-PH', {
+    month: 'short', day: 'numeric', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+
+  const receiptHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>ETC Request Receipt - ${escapeHtml(submittedTrackingId.value)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 0; font-size: 12px; line-height: 1.45; }
+    .card { border: 1.5px solid #14532d; border-radius: 12px; overflow: hidden; max-width: 680px; margin: 0 auto; }
+    .hdr { background: #14532d; color: #fff; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .hdr h1 { margin: 0; font-size: 16px; letter-spacing: 0.2px; }
+    .hdr p { margin: 2px 0 0; font-size: 11px; color: #dcfce7; }
+    .badge { background: #fff; color: #14532d; font-weight: 800; font-size: 10px; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; }
+    .tracking { background: #f0fdf4; border-bottom: 1px dashed #86efac; padding: 14px 20px; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .tracking-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: #475569; font-weight: 700; }
+    .tracking-id { font-family: 'Courier New', monospace; font-size: 20px; font-weight: 900; color: #14532d; letter-spacing: 2px; margin-top: 3px; }
+    .body { padding: 16px 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 7px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    td.label { width: 34%; color: #475569; font-weight: 600; }
+    td.val { font-weight: 700; color: #0f172a; }
+    .chip { display: inline-block; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 6px; font-size: 10px; margin: 2px 3px 2px 0; }
+    .ftr { background: #f8fafc; padding: 12px 20px; border-top: 1px solid #e2e8f0; font-size: 10px; color: #475569; display: flex; justify-content: space-between; gap: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="hdr">
+      <div>
+        <h1>La Salle University Ozamiz — ETC</h1>
+        <p>myZ1 Service Request Official Receipt</p>
+      </div>
+      <span class="badge">Pending Review</span>
+    </div>
+    <div class="tracking">
+      <div class="tracking-lbl">Official Tracking Number</div>
+      <div class="tracking-id">${escapeHtml(submittedTrackingId.value)}</div>
+    </div>
+    <div class="body">
+      <table>
+        <tr><td class="label">Requester</td><td class="val">${escapeHtml(form.value.name)}</td></tr>
+        <tr><td class="label">ID / Category</td><td class="val">${escapeHtml(form.value.idNumber)} · ${escapeHtml(form.value.category)}</td></tr>
+        <tr><td class="label">Entity / Organizer</td><td class="val">${escapeHtml(organizerName)}</td></tr>
+        <tr><td class="label">Email</td><td class="val">${escapeHtml(form.value.email)}</td></tr>
+        <tr><td class="label">Contact Number</td><td class="val">${escapeHtml(form.value.contactNumber)}</td></tr>
+        <tr><td class="label">Service</td><td class="val">${escapeHtml(form.value.service)}</td></tr>
+        <tr><td class="label">Schedule</td><td class="val">${escapeHtml(formatFriendlyDate(form.value.startDate))} – ${escapeHtml(formatFriendlyDate(form.value.endDate))} (${escapeHtml(form.value.startTime)} – ${escapeHtml(form.value.endTime)})</td></tr>
+        <tr><td class="label">Location / Venue</td><td class="val">${escapeHtml(form.value.location)}</td></tr>
+        <tr><td class="label">Activity / Reason</td><td class="val">${escapeHtml(form.value.reason)}</td></tr>
+        ${equipmentHtml}
+      </table>
+    </div>
+    <div class="ftr">
+      <span>Pickup: LS 208 (La Salle Building, 2nd Floor) · Mon–Fri 8AM–5PM</span>
+      <span>Printed: ${escapeHtml(printedAt)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!doc || !iframe.contentWindow) {
+    iframe.remove();
+    window.print();
+    return;
+  }
+
+  doc.open();
+  doc.write(receiptHtml);
+  doc.close();
+
+  const cleanup = () => {
+    setTimeout(() => iframe.remove(), 500);
+  };
+
+  iframe.contentWindow.onafterprint = cleanup;
+  setTimeout(() => {
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+    setTimeout(cleanup, 60000);
+  }, 50);
+}
 
 function resetForm() {
   isSubmitted.value = false;
@@ -428,21 +586,19 @@ function resetForm() {
 
 <template>
   <section id="request-form" class="py-16 px-4 sm:px-6">
-    <div class="max-w-4xl mx-auto bg-white rounded-3xl border border-green-900/15 shadow-xl overflow-hidden">
+    <div class="max-w-6xl mx-auto bg-white rounded-3xl border border-green-900/15 shadow-xl overflow-hidden">
       <!-- Form Header Banner -->
       <div class="bg-gradient-to-r from-[#0d3b1e] via-[#14532d] to-[#166534] text-white p-6 sm:p-8 relative overflow-hidden">
         <div class="absolute -right-10 -bottom-10 w-48 h-48 bg-white/5 rounded-full blur-2xl pointer-events-none"></div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
           <div>
-            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-green-200 text-xs font-bold mb-2 border border-white/15">
-              <span>myZ1 Request Portal</span>
-            </div>
+            
             <h2 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              ETC Services Request Form
+              Services Request Form
             </h2>
             <p class="text-xs sm:text-sm text-green-100/90 mt-1 max-w-xl leading-relaxed">
-              Book equipment, schedule studio time, or request technical support directly through our automated portal.
+              Book equipment, schedule studio time, or request technical support.
             </p>
           </div>
 
@@ -557,10 +713,7 @@ function resetForm() {
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
               <span>Print Receipt</span>
             </button>
-            <a href="https://bit.ly/ETCRequestS" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-bold text-xs shadow-md transition-colors inline-flex items-center gap-2">
-              <span>Google Form</span>
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
-            </a>
+    
             <button type="button" class="px-5 py-2.5 rounded-xl bg-[#f0f5f0] hover:bg-[#e2ebe2] text-[#14532d] font-bold text-xs border border-green-900/15 transition-colors" @click="resetForm">New Request</button>
           </div>
         </div>
@@ -635,31 +788,64 @@ function resetForm() {
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div class="sm:col-span-2">
+               <div>
+                <label class="block text-xs font-bold text-slate-900 mb-1">Category *</label>
+                <select v-model="form.category" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors">
+                  <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
+                </select>
+              </div>
+
+              <div >
                 <label class="block text-xs font-bold text-slate-900 mb-1">Name (Last, First, MI) *</label>
                 <input v-model="form.name" type="text" placeholder="e.g. Luna, Jo Renlee S." class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors" />
               </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-900 mb-1">ID Number * <span class="font-normal text-slate-500 text-[11px]">(Put NA for External Client)</span></label>
-                <input v-model="form.idNumber" type="text" placeholder="e.g. LSU210204" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors" />
-              </div>
+
               <div>
                 <label class="block text-xs font-bold text-slate-900 mb-1">Active Email *</label>
                 <input v-model="form.email" type="email" placeholder="e.g. name@lsu.edu.ph" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-900 mb-1">Contact Number *</label>
-                <input v-model="form.contactNumber" type="tel" placeholder="e.g. 09210689089" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors" />
+                <div class="relative">
+                  <input
+                    :value="form.contactNumber"
+                    type="tel"
+                    inputmode="numeric"
+                    maxlength="13"
+                    pattern="\+639[0-9]{9}"
+                    placeholder="+639210689089"
+                    :class="[
+                      'w-full px-4 py-2.5 pr-9 rounded-xl text-xs border bg-[#fafcfa] focus:bg-white outline-none transition-colors',
+                      form.contactNumber.length > 3 && !isContactValid
+                        ? 'border-rose-400 focus:border-rose-500'
+                        : isContactValid
+                          ? 'border-emerald-500 focus:border-[#14532d]'
+                          : 'border-green-900/20 focus:border-[#14532d]'
+                    ]"
+                    @input="onContactInput"
+                  />
+                  <span
+                    v-if="isContactValid"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-600 text-xs"
+                    title="Valid Philippine mobile number"
+                  >
+                    <i class="fa fa-circle-check"></i>
+                  </span>
+                </div>
+                <p
+                  v-if="form.contactNumber.length > 3 && !isContactValid"
+                  class="text-[10px] text-rose-600 font-semibold mt-1"
+                >
+                  Format: +639XXXXXXXXX (10 digits after +63)
+                </p>
+                <p v-else class="text-[10px] text-slate-400 mt-1">
+                  Philippine mobile format: +639XXXXXXXXX
+                </p>
               </div>
+             
               <div>
-                <label class="block text-xs font-bold text-slate-900 mb-1">Category *</label>
-                <select v-model="form.category" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors">
-                  <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
-                </select>
-              </div>
-              <div class="sm:col-span-2">
                 <label class="block text-xs font-bold text-slate-900 mb-1">Organizer of the Event / Institutional Entity *</label>
-                <p class="text-[11px] text-slate-500 mb-2">Choose from the options or select 'Other' and specify in format: <em>Unit (Department) - Group/Class</em></p>
+                
                 <select v-model="form.organizer" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors">
                   <option value="" disabled>-- Select Unit / College / Department --</option>
                   <option v-for="org in organizerOptions" :key="org" :value="org">{{ org }}</option>
@@ -667,6 +853,12 @@ function resetForm() {
                 <div v-if="form.organizer === 'Other'" class="mt-2.5">
                   <input v-model="form.organizerCustom" type="text" placeholder="Specify: Unit (Department) - Specific Organization/Group/Class" class="w-full px-4 py-2.5 rounded-xl text-xs border border-[#14532d] bg-white outline-none" />
                 </div>
+              </div>
+
+
+                            <div>
+                <label class="block text-xs font-bold text-slate-900 mb-1">ID Number * <span class="font-normal text-slate-500 text-[11px]">(Put NA for External Client)</span></label>
+                <input v-model="form.idNumber" type="text" placeholder="e.g. LSU210204" class="w-full px-4 py-2.5 rounded-xl text-xs border border-green-900/20 bg-[#fafcfa] focus:bg-white focus:border-[#14532d] outline-none transition-colors" />
               </div>
             </div>
           </div>

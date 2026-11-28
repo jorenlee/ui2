@@ -28,6 +28,7 @@ export const Breadcrumb: typeof import("../app/components/Breadcrumb.vue")['defa
 export const CMSForm: typeof import("../app/components/CMS/Form.vue")['default']
 export const CMSList: typeof import("../app/components/CMS/List.vue")['default']
 export const CampusPass: typeof import("../app/components/CampusPass/index.vue")['default']
+export const CampusPassForm: typeof import("../app/components/CampusPassForm.vue")['default']
 export const CampusPassMenuBar: typeof import("../app/components/CampusPassMenuBar.vue")['default']
 export const ChancellorOffice: typeof import("../app/components/ChancellorOffice/index.vue")['default']
 export const ChancelorsUpdate: typeof import("../app/components/ChancelorsUpdate.vue")['default']
@@ -51,6 +52,7 @@ export const DocumentReviewSystemList: typeof import("../app/components/Document
 export const DynamicSideMenu: typeof import("../app/components/DynamicSideMenu/index.vue")['default']
 export const ETCContact: typeof import("../app/components/ETC/Contact.vue")['default']
 export const ETCCustodianship: typeof import("../app/components/ETC/Custodianship.vue")['default']
+export const ETCDashboard: typeof import("../app/components/ETC/Dashboard.vue")['default']
 export const ETCEdTechTraining: typeof import("../app/components/ETC/EdTechTraining.vue")['default']
 export const ETCEquipmentList: typeof import("../app/components/ETC/EquipmentList.vue")['default']
 export const ETCEquipmentRental: typeof import("../app/components/ETC/EquipmentRental.vue")['default']
@@ -272,6 +274,7 @@ export const LazyBreadcrumb: LazyComponent<typeof import("../app/components/Brea
 export const LazyCMSForm: LazyComponent<typeof import("../app/components/CMS/Form.vue")['default']>
 export const LazyCMSList: LazyComponent<typeof import("../app/components/CMS/List.vue")['default']>
 export const LazyCampusPass: LazyComponent<typeof import("../app/components/CampusPass/index.vue")['default']>
+export const LazyCampusPassForm: LazyComponent<typeof import("../app/components/CampusPassForm.vue")['default']>
 export const LazyCampusPassMenuBar: LazyComponent<typeof import("../app/components/CampusPassMenuBar.vue")['default']>
 export const LazyChancellorOffice: LazyComponent<typeof import("../app/components/ChancellorOffice/index.vue")['default']>
 export const LazyChancelorsUpdate: LazyComponent<typeof import("../app/components/ChancelorsUpdate.vue")['default']>
@@ -295,6 +298,7 @@ export const LazyDocumentReviewSystemList: LazyComponent<typeof import("../app/c
 export const LazyDynamicSideMenu: LazyComponent<typeof import("../app/components/DynamicSideMenu/index.vue")['default']>
 export const LazyETCContact: LazyComponent<typeof import("../app/components/ETC/Contact.vue")['default']>
 export const LazyETCCustodianship: LazyComponent<typeof import("../app/components/ETC/Custodianship.vue")['default']>
+export const LazyETCDashboard: LazyComponent<typeof import("../app/components/ETC/Dashboard.vue")['default']>
 export const LazyETCEdTechTraining: LazyComponent<typeof import("../app/components/ETC/EdTechTraining.vue")['default']>
 export const LazyETCEquipmentList: LazyComponent<typeof import("../app/components/ETC/EquipmentList.vue")['default']>
 export const LazyETCEquipmentRental: LazyComponent<typeof import("../app/components/ETC/EquipmentRental.vue")['default']>

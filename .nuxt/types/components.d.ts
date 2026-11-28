@@ -28,6 +28,7 @@ interface _GlobalComponents {
   CMSForm: typeof import("../../app/components/CMS/Form.vue")['default']
   CMSList: typeof import("../../app/components/CMS/List.vue")['default']
   CampusPass: typeof import("../../app/components/CampusPass/index.vue")['default']
+  CampusPassForm: typeof import("../../app/components/CampusPassForm.vue")['default']
   CampusPassMenuBar: typeof import("../../app/components/CampusPassMenuBar.vue")['default']
   ChancellorOffice: typeof import("../../app/components/ChancellorOffice/index.vue")['default']
   ChancelorsUpdate: typeof import("../../app/components/ChancelorsUpdate.vue")['default']
@@ -51,6 +52,7 @@ interface _GlobalComponents {
   DynamicSideMenu: typeof import("../../app/components/DynamicSideMenu/index.vue")['default']
   ETCContact: typeof import("../../app/components/ETC/Contact.vue")['default']
   ETCCustodianship: typeof import("../../app/components/ETC/Custodianship.vue")['default']
+  ETCDashboard: typeof import("../../app/components/ETC/Dashboard.vue")['default']
   ETCEdTechTraining: typeof import("../../app/components/ETC/EdTechTraining.vue")['default']
   ETCEquipmentList: typeof import("../../app/components/ETC/EquipmentList.vue")['default']
   ETCEquipmentRental: typeof import("../../app/components/ETC/EquipmentRental.vue")['default']
@@ -272,6 +274,7 @@ interface _GlobalComponents {
   LazyCMSForm: LazyComponent<typeof import("../../app/components/CMS/Form.vue")['default']>
   LazyCMSList: LazyComponent<typeof import("../../app/components/CMS/List.vue")['default']>
   LazyCampusPass: LazyComponent<typeof import("../../app/components/CampusPass/index.vue")['default']>
+  LazyCampusPassForm: LazyComponent<typeof import("../../app/components/CampusPassForm.vue")['default']>
   LazyCampusPassMenuBar: LazyComponent<typeof import("../../app/components/CampusPassMenuBar.vue")['default']>
   LazyChancellorOffice: LazyComponent<typeof import("../../app/components/ChancellorOffice/index.vue")['default']>
   LazyChancelorsUpdate: LazyComponent<typeof import("../../app/components/ChancelorsUpdate.vue")['default']>
@@ -295,6 +298,7 @@ interface _GlobalComponents {
   LazyDynamicSideMenu: LazyComponent<typeof import("../../app/components/DynamicSideMenu/index.vue")['default']>
   LazyETCContact: LazyComponent<typeof import("../../app/components/ETC/Contact.vue")['default']>
   LazyETCCustodianship: LazyComponent<typeof import("../../app/components/ETC/Custodianship.vue")['default']>
+  LazyETCDashboard: LazyComponent<typeof import("../../app/components/ETC/Dashboard.vue")['default']>
   LazyETCEdTechTraining: LazyComponent<typeof import("../../app/components/ETC/EdTechTraining.vue")['default']>
   LazyETCEquipmentList: LazyComponent<typeof import("../../app/components/ETC/EquipmentList.vue")['default']>
   LazyETCEquipmentRental: LazyComponent<typeof import("../../app/components/ETC/EquipmentRental.vue")['default']>

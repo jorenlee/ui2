@@ -78,7 +78,8 @@ const openGroups = ref([
   "Juris Doctor Examinee",
   "My Animo Run",
   "PSA Data",
-  "LSU Animo AI"
+  "LSU Animo AI",
+  "Educational Technology Center"
 ]);
 
 const lsuOnlyMenuGroups = new Set([
@@ -661,6 +662,18 @@ const subMenuList = [
       },
     ],
   },
+  {
+    group: "Educational Technology Center",
+    allowedRole: ["Super Admin", "ETC Admin"],
+    items: [
+      {
+        label: "Request Form List",
+        icon: "fa-list",
+        type: "button",
+        view: "ViewETCRequestList",
+      },
+    ],
+  },
 ];
 
 // ---------------- TOP MENU ----------------
@@ -719,6 +732,7 @@ const lazyViewMap = {
   ViewMyAnimoRun: { loader: () => import("~/components/MyAnimoRun/MyRuns.vue"), class: "pb-32" },
   ViewPSAList: { loader: () => import("~/components/PSA/List.vue"), class: "pb-32" },
   ViewLSUAnimoAI: { loader: () => import("~/components/LSUAnimoAIAdmin.vue"), class: "pb-32" },
+  ViewETCRequestList: { loader: () => import("~/components/ETC/dashboard.vue"), class: "pb-32" },
 };
 
 // ---------------- ACTIVE VIEW (resolved lazily) ----------------
