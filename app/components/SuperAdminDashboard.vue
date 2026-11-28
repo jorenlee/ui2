@@ -732,7 +732,7 @@ const lazyViewMap = {
   ViewMyAnimoRun: { loader: () => import("~/components/MyAnimoRun/MyRuns.vue"), class: "pb-32" },
   ViewPSAList: { loader: () => import("~/components/PSA/List.vue"), class: "pb-32" },
   ViewLSUAnimoAI: { loader: () => import("~/components/LSUAnimoAIAdmin.vue"), class: "pb-32" },
-  ViewETCRequestList: { loader: () => import("~/components/ETC/dashboard.vue"), class: "pb-32" },
+  ViewETCRequestList: { loader: () => import("~/components/ETC/Dashboard.vue"), class: "pb-32" },
 };
 
 // ---------------- ACTIVE VIEW (resolved lazily) ----------------
