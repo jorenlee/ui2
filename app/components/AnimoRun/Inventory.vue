@@ -137,6 +137,7 @@ const preorderSummary = ref({
 });
 const preorderLoading = ref(false);
 const preorderErrorMsg = ref("");
+const preorderActionErrorMsg = ref("");
 const preorderSearch = ref("");
 const preorderStatusFilter = ref("all");
 const autoNotifyOnStatusChange = ref(true);
@@ -155,6 +156,114 @@ const summary = ref({
 const loading = ref(false);
 const errorMsg = ref("");
 const successMsg = ref("");
+
+// Toaster Notification State (replaces browser alert())
+const toaster = ref({
+  visible: false,
+  type: "success", // 'success' | 'error' | 'warning'
+  title: "",
+  message: "",
+});
+let toasterTimer = null;
+
+const closeToaster = () => {
+  if (toasterTimer) {
+    clearTimeout(toasterTimer);
+    toasterTimer = null;
+  }
+  toaster.value.visible = false;
+};
+
+const showToast = (type, message, title = "") => {
+  if (toasterTimer) {
+    clearTimeout(toasterTimer);
+    toasterTimer = null;
+  }
+  const defaultTitles = {
+    success: "Success",
+    error: "Action Failed",
+    warning: "Attention",
+  };
+  toaster.value = {
+    visible: true,
+    type,
+    title: title || defaultTitles[type] || "Notice",
+    message: String(message || ""),
+  };
+  toasterTimer = setTimeout(() => {
+    toaster.value.visible = false;
+  }, 4500);
+};
+
+// Reusable v-if Confirmation Modal State (replaces browser confirm())
+const confirmModal = ref({
+  visible: false,
+  title: "",
+  message: "",
+  confirmLabel: "Confirm",
+  tone: "danger", // 'danger' | 'amber' | 'emerald'
+  loading: false,
+  onConfirm: null,
+});
+
+const openConfirmModal = ({
+  title,
+  message,
+  confirmLabel = "Confirm",
+  tone = "danger",
+  onConfirm = null,
+}) => {
+  confirmModal.value = {
+    visible: true,
+    title,
+    message,
+    confirmLabel,
+    tone,
+    loading: false,
+    onConfirm,
+  };
+};
+
+const closeConfirmModal = () => {
+  if (confirmModal.value.loading) return;
+  confirmModal.value.visible = false;
+  confirmModal.value.onConfirm = null;
+};
+
+const executeConfirmModal = async () => {
+  if (typeof confirmModal.value.onConfirm !== "function") {
+    closeConfirmModal();
+    return;
+  }
+  confirmModal.value.loading = true;
+  try {
+    await confirmModal.value.onConfirm();
+    confirmModal.value.visible = false;
+    confirmModal.value.onConfirm = null;
+  } finally {
+    confirmModal.value.loading = false;
+  }
+};
+
+const formatApiError = (err, fallback) => {
+  const data = err?.data;
+  if (typeof data === "string" && data.trim()) return data.trim();
+  if (data && typeof data === "object") {
+    if (typeof data.error === "string" && data.error) return data.error;
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+    if (typeof data.message === "string" && data.message) return data.message;
+    const parts = Object.entries(data).map(([k, v]) => {
+      const msg = Array.isArray(v) ? v.join(", ") : String(v);
+      return `${k}: ${msg}`;
+    });
+    if (parts.length > 0) return parts.join(" | ");
+  }
+  return fallback;
+};
+
+// Multi-select checkboxes & multi-delete state
+const selectedItemIds = ref([]);
+const bulkDeleting = ref(false);
 
 // Filters & Search
 const searchQuery = ref("");
@@ -239,6 +348,8 @@ const fetchInventory = async () => {
     } else if (Array.isArray(res)) {
       inventoryItems.value = res;
     }
+    const validIds = new Set(inventoryItems.value.map((i) => i.id));
+    selectedItemIds.value = selectedItemIds.value.filter((id) => validIds.has(id));
   } catch (err) {
     console.error("Failed to fetch Animo Run inventory:", err);
     errorMsg.value = "Unable to load inventory. Please check server connection.";
@@ -322,6 +433,7 @@ const sendPreOrderReceiptNotification = async (
   if (!order?.id) return;
   notifyingOrderId.value = order.id;
   errorMsg.value = "";
+  preorderActionErrorMsg.value = "";
   try {
     const res = await $fetch(`${endpoint}/api/animorun/preorders/${order.id}/notify/`, {
       method: "POST",
@@ -342,11 +454,18 @@ const sendPreOrderReceiptNotification = async (
     }
     await fetchPreOrders();
   } catch (err) {
-    console.error("Failed to send receipt notification:", err);
-    errorMsg.value =
+    const serverMsg =
+      err?.data?.notification?.error ||
       err?.data?.message ||
       err?.data?.error ||
       "Failed to send receipt notification email.";
+    console.error("Failed to send receipt notification:", serverMsg, err?.data || err);
+    errorMsg.value = serverMsg;
+    preorderActionErrorMsg.value = serverMsg;
+    if (err?.data?.order && activeReceiptOrder.value?.id === order.id) {
+      activeReceiptOrder.value = err.data.order;
+    }
+    await fetchPreOrders();
   } finally {
     notifyingOrderId.value = null;
   }
@@ -412,6 +531,40 @@ const filteredItems = computed(() => {
     return nameMatch || catMatch || raceMatch || descMatch || sizesMatch;
   });
 });
+
+// Checkbox multi-selection helpers for filtered items
+const allFilteredSelected = computed(() => {
+  if (filteredItems.value.length === 0) return false;
+  return filteredItems.value.every((item) => selectedItemIds.value.includes(item.id));
+});
+
+const someFilteredSelected = computed(() => {
+  if (filteredItems.value.length === 0 || allFilteredSelected.value) return false;
+  return filteredItems.value.some((item) => selectedItemIds.value.includes(item.id));
+});
+
+const toggleSelectAll = (checked) => {
+  const visibleIds = filteredItems.value.map((item) => item.id);
+  if (checked) {
+    const merged = new Set([...selectedItemIds.value, ...visibleIds]);
+    selectedItemIds.value = Array.from(merged);
+  } else {
+    const visibleSet = new Set(visibleIds);
+    selectedItemIds.value = selectedItemIds.value.filter((id) => !visibleSet.has(id));
+  }
+};
+
+const toggleItemSelection = (itemId) => {
+  if (selectedItemIds.value.includes(itemId)) {
+    selectedItemIds.value = selectedItemIds.value.filter((id) => id !== itemId);
+  } else {
+    selectedItemIds.value = [...selectedItemIds.value, itemId];
+  }
+};
+
+const clearSelection = () => {
+  selectedItemIds.value = [];
+};
 
 // Dynamic stats computed from filtered items
 const stats = computed(() => {
@@ -512,7 +665,7 @@ const addImageUrl = () => {
   if (!raw) return;
   const cleaned = cleanURL(raw);
   if (!cleaned) {
-    alert("Only .png, .jpg, or .jpeg image URLs are allowed.");
+    showToast("error", "Only .png, .jpg, or .jpeg image URLs are allowed.", "Invalid Image URL");
     return;
   }
   if (!Array.isArray(formData.value.images)) {
@@ -541,7 +694,7 @@ const handleFileUpload = async (event) => {
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (!/\.(?:png|jpe?g)$/i.test(file.name || "")) {
-        alert(`"${file.name}" skipped. Only .png, .jpg, or .jpeg images are allowed.`);
+        showToast("warning", `"${file.name}" skipped. Only .png, .jpg, or .jpeg images are allowed.`, "Unsupported File");
         continue;
       }
       const form = new FormData();
@@ -555,7 +708,7 @@ const handleFileUpload = async (event) => {
       if (res && res.url) {
         const cleanedUrl = cleanURL(res.url, file.name);
         if (!cleanedUrl) {
-          alert(`Uploaded URL for "${file.name}" is not a valid .png, .jpg, or .jpeg image.`);
+          showToast("error", `Uploaded URL for "${file.name}" is not a valid .png, .jpg, or .jpeg image.`, "Invalid Image");
           continue;
         }
         if (!Array.isArray(formData.value.images)) {
@@ -566,7 +719,7 @@ const handleFileUpload = async (event) => {
     }
   } catch (err) {
     console.error("Image upload failed:", err);
-    alert("Image upload failed. You can paste the direct image URL instead.");
+    showToast("error", "Image upload failed. You can paste the direct image URL instead.", "Upload Failed");
   } finally {
     uploadingImage.value = false;
     if (fileInputRef.value) fileInputRef.value.value = "";
@@ -605,28 +758,40 @@ const modalCalculatedTotalStock = computed(() => {
 // Save Item
 const saveItem = async () => {
   if (!formData.value.name.trim()) {
-    alert("Please enter a merchandise name.");
+    showToast("warning", "Please enter a merchandise name.", "Missing Name");
     return;
   }
 
   saving.value = true;
   try {
+    const normalizedSizes = {};
+    if (formData.value.item_type === "shirt" && formData.value.sizes) {
+      Object.entries(formData.value.sizes).forEach(([sz, qty]) => {
+        normalizedSizes[sz] = Math.max(0, Math.round(Number(qty) || 0));
+      });
+    }
+
+    const shirtTotal = Object.values(normalizedSizes).reduce((acc, n) => acc + n, 0);
+
     const payload = {
       name: formData.value.name.trim(),
-      category: formData.value.category,
-      race_category: formData.value.race_category,
-      item_type: formData.value.item_type,
-      price: Number(formData.value.price) || 0,
+      category: String(formData.value.category || "General"),
+      race_category: String(formData.value.race_category ?? ""),
+      item_type: formData.value.item_type || "standard",
+      price: Number((Number(formData.value.price) || 0).toFixed(2)),
       images: (formData.value.images || []).map((img) => cleanURL(img)).filter(Boolean),
-      description: formData.value.description,
+      description: String(formData.value.description ?? ""),
     };
 
-    if (formData.value.item_type === "shirt") {
-      payload.sizes = formData.value.sizes || {};
-      payload.stock_quantity = modalCalculatedTotalStock.value;
+    if (payload.item_type === "shirt") {
+      payload.sizes = normalizedSizes;
+      payload.stock_quantity = shirtTotal;
     } else {
       payload.sizes = {};
-      payload.stock_quantity = Number(formData.value.stock_quantity) || 0;
+      payload.stock_quantity = Math.max(
+        0,
+        Math.round(Number(formData.value.stock_quantity) || 0)
+      );
     }
 
     if (isEditing.value && formData.value.id) {
@@ -634,13 +799,17 @@ const saveItem = async () => {
         method: "PATCH",
         body: payload,
       });
-      successMsg.value = `Updated "${formData.value.name}" successfully.`;
+      const msg = `Updated "${payload.name}" successfully.`;
+      successMsg.value = msg;
+      showToast("success", msg, "Item Updated");
     } else {
       await $fetch(`${endpoint}/api/animorun/inventory/`, {
         method: "POST",
         body: payload,
       });
-      successMsg.value = `Created "${formData.value.name}" successfully.`;
+      const msg = `Created "${payload.name}" successfully.`;
+      successMsg.value = msg;
+      showToast("success", msg, "Item Created");
     }
 
     closeModal();
@@ -649,56 +818,113 @@ const saveItem = async () => {
       successMsg.value = "";
     }, 4000);
   } catch (err) {
-    console.error("Save error:", err);
-    alert("Failed to save inventory item. Check your inputs.");
+    console.error("Save error:", err?.data || err);
+    showToast(
+      "error",
+      formatApiError(err, "Failed to save inventory item. Check your inputs."),
+      "Save Failed"
+    );
   } finally {
     saving.value = false;
   }
 };
 
-// Delete Item
-const deleteItem = async (item) => {
-  if (!confirm(`Are you sure you want to delete "${item.name}"?`)) return;
+// Multi-Delete Selected Items (v-if Confirmation Modal + Toaster)
+const confirmDeleteSelected = () => {
+  const count = selectedItemIds.value.length;
+  if (count === 0) return;
 
-  try {
-    await $fetch(`${endpoint}/api/animorun/inventory/${item.id}/?hard=1`, {
-      method: "DELETE",
-    });
-    successMsg.value = `Deleted "${item.name}".`;
-    await fetchInventory();
-    setTimeout(() => {
-      successMsg.value = "";
-    }, 3000);
-  } catch (err) {
-    console.error("Delete error:", err);
-    alert("Failed to delete item.");
-  }
+  const selectedNames = inventoryItems.value
+    .filter((i) => selectedItemIds.value.includes(i.id))
+    .map((i) => i.name)
+    .slice(0, 4);
+  const moreCount = count - selectedNames.length;
+  const previewText =
+    selectedNames.length > 0
+      ? `${selectedNames.join(", ")}${moreCount > 0 ? `, and ${moreCount} more` : ""}`
+      : `${count} selected item(s)`;
+
+  openConfirmModal({
+    title: `Delete ${count} Merchandise Item${count === 1 ? "" : "s"}?`,
+    message: `Are you sure you want to permanently remove ${previewText}? This action cannot be undone.`,
+    confirmLabel: `Delete ${count} Item${count === 1 ? "" : "s"}`,
+    tone: "danger",
+    onConfirm: async () => {
+      bulkDeleting.value = true;
+      const targets = [...selectedItemIds.value];
+      try {
+        const results = await Promise.allSettled(
+          targets.map((id) =>
+            $fetch(`${endpoint}/api/animorun/inventory/${id}/?hard=1`, {
+              method: "DELETE",
+            })
+          )
+        );
+        const deletedCount = results.filter((r) => r.status === "fulfilled").length;
+        const failedCount = targets.length - deletedCount;
+
+        selectedItemIds.value = [];
+        await fetchInventory();
+
+        if (failedCount === 0) {
+          const msg = `Deleted ${deletedCount} merchandise item${deletedCount === 1 ? "" : "s"}.`;
+          successMsg.value = msg;
+          showToast("success", msg, "Items Deleted");
+          setTimeout(() => {
+            successMsg.value = "";
+          }, 3500);
+        } else {
+          showToast(
+            "warning",
+            `Deleted ${deletedCount} item(s), but ${failedCount} could not be deleted.`,
+            "Partial Delete"
+          );
+        }
+      } catch (err) {
+        console.error("Bulk delete error:", err);
+        showToast(
+          "error",
+          formatApiError(err, "Failed to delete selected items."),
+          "Delete Failed"
+        );
+      } finally {
+        bulkDeleting.value = false;
+      }
+    },
+  });
 };
 
-// Seed / Re-sync bookstore handover data
-const seedBookstoreData = async () => {
-  if (
-    !confirm(
-      "Re-sync bookstore handover records? This will ensure all official shirts, lanyards, and keychains are loaded."
-    )
-  ) {
-    return;
-  }
-
-  loading.value = true;
-  try {
-    const res = await $fetch(`${endpoint}/api/animorun/inventory/seed/`, {
-      method: "POST",
-      body: { force: true },
-    });
-    alert(res.message || "Bookstore inventory loaded successfully!");
-    await fetchInventory();
-  } catch (err) {
-    console.error("Seed error:", err);
-    alert("Failed to seed bookstore data.");
-  } finally {
-    loading.value = false;
-  }
+// Seed / Re-sync bookstore handover data (v-if Confirmation Modal + Toaster)
+const seedBookstoreData = () => {
+  openConfirmModal({
+    title: "Re-sync Bookstore Handover Records?",
+    message:
+      "This will ensure all official shirts, lanyards, keychains, and pet bandanas are loaded into inventory.",
+    confirmLabel: "Re-sync Data",
+    tone: "amber",
+    onConfirm: async () => {
+      loading.value = true;
+      try {
+        const res = await $fetch(`${endpoint}/api/animorun/inventory/seed/`, {
+          method: "POST",
+          body: { force: true },
+        });
+        const msg = res?.message || "Bookstore inventory loaded successfully!";
+        successMsg.value = msg;
+        showToast("success", msg, "Bookstore Re-synced");
+        await fetchInventory();
+      } catch (err) {
+        console.error("Seed error:", err);
+        showToast(
+          "error",
+          formatApiError(err, "Failed to seed bookstore data."),
+          "Re-sync Failed"
+        );
+      } finally {
+        loading.value = false;
+      }
+    },
+  });
 };
 
 // ---------------- QUICK STOCK ADJUST ----------------
@@ -755,11 +981,17 @@ const applyStockAdjust = async () => {
       }
     );
 
+    const itemName = adjustItem.value.name;
     showAdjustModal.value = false;
     await fetchInventory();
+    showToast("success", `Updated stock for "${itemName}".`, "Stock Adjusted");
   } catch (err) {
     console.error("Adjust stock error:", err);
-    alert("Could not adjust stock.");
+    showToast(
+      "error",
+      formatApiError(err, "Could not adjust stock."),
+      "Adjustment Failed"
+    );
   } finally {
     adjusting.value = false;
   }
@@ -1115,6 +1347,49 @@ const formatMoney = (val) => {
       </div>
     </div>
 
+    <!-- BULK SELECTION ACTION BAR (Inventory) -->
+    <div
+      v-if="selectedItemIds.length > 0"
+      class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xs transition-all"
+      :class="
+        darkMode
+          ? 'bg-rose-950/40 border-rose-800/80 text-rose-100'
+          : 'bg-rose-50 border-rose-200 text-rose-900'
+      "
+    >
+      <div class="flex items-center gap-2.5 text-xs font-bold">
+        <span class="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black">
+          {{ selectedItemIds.length }}
+        </span>
+        <span>
+          merchandise item{{ selectedItemIds.length === 1 ? "" : "s" }} selected
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors"
+          :class="
+            darkMode
+              ? 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'
+              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+          "
+          @click="clearSelection"
+        >
+          Clear Selection
+        </button>
+        <button
+          type="button"
+          :disabled="bulkDeleting"
+          class="px-3.5 py-1.5 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white cursor-pointer border-0 flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+          @click="confirmDeleteSelected"
+        >
+          <i :class="['fa', bulkDeleting ? 'fa-spinner fa-spin' : 'fa-trash']"></i>
+          <span>Delete Selected ({{ selectedItemIds.length }})</span>
+        </button>
+      </div>
+    </div>
+
     <!-- MAIN INVENTORY TABLE -->
     <div
       class="rounded-2xl border overflow-hidden shadow-xs"
@@ -1175,6 +1450,16 @@ const formatMoney = (val) => {
                   : 'bg-slate-50 border-slate-200 text-slate-500'
               "
             >
+              <th class="py-3.5 px-3 w-10 text-center">
+                <input
+                  type="checkbox"
+                  :checked="allFilteredSelected"
+                  :indeterminate.prop="someFilteredSelected"
+                  aria-label="Select all visible inventory items"
+                  class="w-4 h-4 rounded accent-emerald-700 cursor-pointer align-middle"
+                  @change="toggleSelectAll($event.target.checked)"
+                />
+              </th>
               <th class="py-3.5 px-4 w-12 text-center">#</th>
               <th class="py-3.5 px-4 w-28">Image Gallery</th>
               <th class="py-3.5 px-4">Merchandise &amp; Category</th>
@@ -1192,12 +1477,26 @@ const formatMoney = (val) => {
               v-for="(item, idx) in filteredItems"
               :key="item.id"
               class="transition-colors group"
-              :class="
-                darkMode
-                  ? 'hover:bg-gray-750/50'
-                  : 'hover:bg-emerald-50/30'
-              "
+              :class="[
+                darkMode ? 'hover:bg-gray-750/50' : 'hover:bg-emerald-50/30',
+                selectedItemIds.includes(item.id)
+                  ? darkMode
+                    ? 'bg-emerald-950/30'
+                    : 'bg-emerald-50/60'
+                  : '',
+              ]"
             >
+              <!-- Checkbox Column -->
+              <td class="py-3.5 px-3 text-center align-top">
+                <input
+                  type="checkbox"
+                  :checked="selectedItemIds.includes(item.id)"
+                  :aria-label="`Select ${item.name}`"
+                  class="w-4 h-4 rounded accent-emerald-700 cursor-pointer mt-1"
+                  @change="toggleItemSelection(item.id)"
+                />
+              </td>
+
               <!-- ID Column -->
               <td class="py-3.5 px-4 text-center align-top">
                 <span
@@ -1461,20 +1760,6 @@ const formatMoney = (val) => {
                   >
                     <i class="fa fa-sliders"></i>
                   </button>
-
-                  <button
-                    type="button"
-                    class="p-1.5 rounded-lg border text-xs cursor-pointer transition-colors"
-                    :class="
-                      darkMode
-                        ? 'border-rose-900/50 text-rose-400 hover:bg-rose-950/60'
-                        : 'border-rose-200 text-rose-600 hover:bg-rose-50'
-                    "
-                    @click="deleteItem(item)"
-                    title="Delete Item"
-                  >
-                    <i class="fa fa-trash"></i>
-                  </button>
                 </div>
               </td>
             </tr>
@@ -1625,6 +1910,23 @@ const formatMoney = (val) => {
       </div>
 
       <div
+        v-if="preorderActionErrorMsg"
+        class="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs font-semibold flex items-center justify-between gap-3"
+      >
+        <div class="flex items-start gap-2">
+          <i class="fa fa-triangle-exclamation text-rose-600 text-sm mt-0.5 shrink-0"></i>
+          <span class="break-words">{{ preorderActionErrorMsg }}</span>
+        </div>
+        <button
+          type="button"
+          class="text-rose-600 hover:text-rose-800 cursor-pointer border-0 bg-transparent shrink-0"
+          @click="preorderActionErrorMsg = ''"
+        >
+          <i class="fa fa-times"></i>
+        </button>
+      </div>
+
+      <div
         class="rounded-2xl border overflow-hidden shadow-xs"
         :class="darkMode ? 'bg-gray-800/90 border-gray-700' : 'bg-white border-slate-200'"
       >
@@ -1730,9 +2032,9 @@ const formatMoney = (val) => {
                     <i class="fa fa-envelope-circle-check"></i>
                     <span>Notified ({{ order.last_notified_status || order.status }}) • {{ new Date(order.last_notified_at).toLocaleString() }}</span>
                   </div>
-                  <div v-else-if="order.last_notification_error" class="text-[10px] text-rose-500 flex items-center gap-1" :title="order.last_notification_error">
-                    <i class="fa fa-triangle-exclamation"></i>
-                    <span>Email error (click Notify to retry)</span>
+                  <div v-if="order.last_notification_error" class="text-[10px] text-rose-500 flex items-start gap-1 max-w-[220px]">
+                    <i class="fa fa-triangle-exclamation mt-0.5 shrink-0"></i>
+                    <span class="break-words">{{ order.last_notification_error }}</span>
                   </div>
                 </td>
                 <td class="py-3.5 px-4 align-top text-center">
@@ -1856,6 +2158,14 @@ const formatMoney = (val) => {
               <div class="flex justify-between gap-2"><span class="text-slate-500">Pickup:</span><span class="font-bold text-right">{{ activeReceiptOrder.claiming_preference }}</span></div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Payment:</span><span class="font-bold text-right">{{ activeReceiptOrder.payment_method }}</span></div>
               <div v-if="activeReceiptOrder.payment_reference" class="flex justify-between gap-2"><span class="text-slate-500">Ref #:</span><span class="font-mono font-bold text-right">{{ activeReceiptOrder.payment_reference }}</span></div>
+            </div>
+
+            <div
+              v-if="activeReceiptOrder.last_notification_error"
+              class="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/50 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2"
+            >
+              <i class="fa fa-triangle-exclamation mt-0.5 shrink-0"></i>
+              <span class="break-words">{{ activeReceiptOrder.last_notification_error }}</span>
             </div>
 
             <!-- Notification Dispatch Buttons -->
@@ -2502,6 +2812,157 @@ const formatMoney = (val) => {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- v-if CONFIRMATION MODAL (Replaces browser confirm())           -->
+    <!-- ============================================================== -->
+    <div
+      v-if="confirmModal.visible"
+      class="fixed inset-0 z-[90] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      @click.self="closeConfirmModal"
+    >
+      <div
+        class="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden transition-all"
+        :class="
+          darkMode
+            ? 'bg-gray-900 border-gray-700 text-gray-100'
+            : 'bg-white border-slate-200 text-slate-800'
+        "
+      >
+        <div
+          class="px-5 py-4 text-white flex items-center justify-between"
+          :class="
+            confirmModal.tone === 'danger'
+              ? 'bg-rose-700'
+              : confirmModal.tone === 'amber'
+              ? 'bg-amber-600'
+              : 'bg-emerald-800'
+          "
+        >
+          <div class="flex items-center gap-2.5">
+            <i
+              :class="[
+                'fa text-base',
+                confirmModal.tone === 'danger'
+                  ? 'fa-trash-can'
+                  : confirmModal.tone === 'amber'
+                  ? 'fa-database'
+                  : 'fa-circle-check',
+              ]"
+            ></i>
+            <h3 class="text-sm font-black">{{ confirmModal.title }}</h3>
+          </div>
+          <button
+            type="button"
+            class="text-white/80 hover:text-white cursor-pointer border-0 bg-transparent text-sm"
+            :disabled="confirmModal.loading"
+            @click="closeConfirmModal"
+          >
+            <i class="fa fa-times"></i>
+          </button>
+        </div>
+
+        <div class="p-5 text-xs leading-relaxed" :class="darkMode ? 'text-gray-300' : 'text-slate-600'">
+          {{ confirmModal.message }}
+        </div>
+
+        <div
+          class="px-5 py-3.5 border-t flex items-center justify-end gap-2"
+          :class="darkMode ? 'border-gray-800' : 'border-slate-100'"
+        >
+          <button
+            type="button"
+            class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
+            :class="
+              darkMode
+                ? 'border-gray-700 text-gray-300 hover:bg-gray-800'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+            "
+            :disabled="confirmModal.loading"
+            @click="closeConfirmModal"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="px-4 py-2 rounded-xl text-white text-xs font-black cursor-pointer border-0 flex items-center gap-1.5 shadow-sm disabled:opacity-60"
+            :class="
+              confirmModal.tone === 'danger'
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : confirmModal.tone === 'amber'
+                ? 'bg-amber-600 hover:bg-amber-700'
+                : 'bg-emerald-700 hover:bg-emerald-800'
+            "
+            :disabled="confirmModal.loading"
+            @click="executeConfirmModal"
+          >
+            <i v-if="confirmModal.loading" class="fa fa-spinner fa-spin"></i>
+            <span>{{ confirmModal.confirmLabel }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- FLOATING TOASTER NOTIFICATION (Replaces browser alert())       -->
+    <!-- ============================================================== -->
+    <div
+      v-if="toaster.visible"
+      role="status"
+      aria-live="polite"
+      class="fixed top-5 right-5 z-[100] w-[calc(100%-2.5rem)] max-w-sm rounded-2xl border shadow-2xl p-4 flex items-start gap-3 transition-all"
+      :class="
+        toaster.type === 'error'
+          ? darkMode
+            ? 'bg-gray-900 border-rose-700 text-rose-200'
+            : 'bg-white border-rose-300 text-slate-800'
+          : toaster.type === 'warning'
+          ? darkMode
+            ? 'bg-gray-900 border-amber-700 text-amber-200'
+            : 'bg-white border-amber-300 text-slate-800'
+          : darkMode
+          ? 'bg-gray-900 border-emerald-700 text-emerald-200'
+          : 'bg-white border-emerald-300 text-slate-800'
+      "
+    >
+      <div
+        class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-sm"
+        :class="
+          toaster.type === 'error'
+            ? 'bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400'
+            : toaster.type === 'warning'
+            ? 'bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400'
+            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
+        "
+      >
+        <i
+          :class="[
+            'fa',
+            toaster.type === 'error'
+              ? 'fa-circle-xmark'
+              : toaster.type === 'warning'
+              ? 'fa-triangle-exclamation'
+              : 'fa-circle-check',
+          ]"
+        ></i>
+      </div>
+      <div class="flex-1 min-w-0 text-xs">
+        <div class="font-black text-slate-900 dark:text-white">
+          {{ toaster.title }}
+        </div>
+        <p class="mt-0.5 text-slate-600 dark:text-gray-300 break-words leading-snug">
+          {{ toaster.message }}
+        </p>
+      </div>
+      <button
+        type="button"
+        class="text-slate-400 hover:text-slate-600 dark:hover:text-gray-200 cursor-pointer border-0 bg-transparent p-1 shrink-0"
+        @click="closeToaster"
+        aria-label="Close notification"
+      >
+        <i class="fa fa-times text-xs"></i>
+      </button>
     </div>
   </div>
 </template>
