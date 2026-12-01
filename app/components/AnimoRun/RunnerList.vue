@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import animoRunData from "~/animorun.json";
-import PetAwardModal from './PetAwardModal.vue';
+import PetAwardModal from '../PetAwardModal.vue';
 
 const COLLEGE_COURSE_OPTIONS = animoRunData?.COLLEGE_COURSE_OPTIONS || [];
 const OFFICIAL_SHIRT_CONFIGS = animoRunData?.OFFICIAL_SHIRT_CONFIGS || [];
