@@ -70,10 +70,7 @@ useHead({
       </div>
       <BlogPosting />
     </section>
-    <TUKIB />
-    <OERAnnouncement />
-    <TINGOG />
-    <section id="sustainability" class="relative bg-slate-50 py-2">
+        <section id="sustainability" class="relative bg-slate-50 py-2">
       <div class="w-11/12 mx-auto my-10">
         <div class="flex items-center gap-3 mb-1">
           <span class="w-1 h-6 rounded-full bg-gradient-to-b from-teal-600 to-emerald-400"></span>
@@ -82,6 +79,10 @@ useHead({
       </div>
       <SDG />
     </section>
+    <TUKIB />
+    <OERAnnouncement />
+    <TINGOG />
+
     <section id="announcements" class="relative overflow-hidden">
       <div class="bg-gradient-to-br from-[#031d03] via-[#042804] to-[#073a07] pt-12 sm:py-16 px-4 sm:px-6">
         <div class="absolute -top-20 -right-20 w-72 h-72 bg-emerald-600/10 rounded-full blur-3xl pointer-events-none">

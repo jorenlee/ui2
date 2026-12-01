@@ -19,8 +19,10 @@ export const AboutUs: typeof import("../app/components/AboutUs.vue")['default']
 export const ActiveEmployees: typeof import("../app/components/ActiveEmployees.vue")['default']
 export const Activities: typeof import("../app/components/Activities.vue")['default']
 export const Adsbygoogle: typeof import("../app/components/Adsbygoogle.vue")['default']
-export const AnimoRunList: typeof import("../app/components/AnimoRunList.vue")['default']
-export const AnimoRunRegistration: typeof import("../app/components/AnimoRunRegistration.vue")['default']
+export const AnimoRunInventory: typeof import("../app/components/AnimoRun/Inventory.vue")['default']
+export const AnimoRunMyRuns: typeof import("../app/components/AnimoRun/MyRuns.vue")['default']
+export const AnimoRunRegistrationForm: typeof import("../app/components/AnimoRun/RegistrationForm.vue")['default']
+export const AnimoRunRunnerList: typeof import("../app/components/AnimoRun/RunnerList.vue")['default']
 export const Banner: typeof import("../app/components/Banner.vue")['default']
 export const BlogPosting: typeof import("../app/components/BlogPosting.vue")['default']
 export const BorrowOfficesKey: typeof import("../app/components/BorrowOfficesKey/index.vue")['default']
@@ -104,7 +106,6 @@ export const LibraryMenuBarBorrower: typeof import("../app/components/LibraryMen
 export const Logout: typeof import("../app/components/Logout.vue")['default']
 export const McoMenuBar: typeof import("../app/components/McoMenuBar.vue")['default']
 export const MoodTicket: typeof import("../app/components/MoodTicket.vue")['default']
-export const MyAnimoRunMyRuns: typeof import("../app/components/MyAnimoRun/MyRuns.vue")['default']
 export const NPCC: typeof import("../app/components/NPCC/index.vue")['default']
 export const NetworkLogo: typeof import("../app/components/NetworkLogo.vue")['default']
 export const NewsAndUpdates: typeof import("../app/components/NewsAndUpdates.vue")['default']
@@ -265,8 +266,10 @@ export const LazyAboutUs: LazyComponent<typeof import("../app/components/AboutUs
 export const LazyActiveEmployees: LazyComponent<typeof import("../app/components/ActiveEmployees.vue")['default']>
 export const LazyActivities: LazyComponent<typeof import("../app/components/Activities.vue")['default']>
 export const LazyAdsbygoogle: LazyComponent<typeof import("../app/components/Adsbygoogle.vue")['default']>
-export const LazyAnimoRunList: LazyComponent<typeof import("../app/components/AnimoRunList.vue")['default']>
-export const LazyAnimoRunRegistration: LazyComponent<typeof import("../app/components/AnimoRunRegistration.vue")['default']>
+export const LazyAnimoRunInventory: LazyComponent<typeof import("../app/components/AnimoRun/Inventory.vue")['default']>
+export const LazyAnimoRunMyRuns: LazyComponent<typeof import("../app/components/AnimoRun/MyRuns.vue")['default']>
+export const LazyAnimoRunRegistrationForm: LazyComponent<typeof import("../app/components/AnimoRun/RegistrationForm.vue")['default']>
+export const LazyAnimoRunRunnerList: LazyComponent<typeof import("../app/components/AnimoRun/RunnerList.vue")['default']>
 export const LazyBanner: LazyComponent<typeof import("../app/components/Banner.vue")['default']>
 export const LazyBlogPosting: LazyComponent<typeof import("../app/components/BlogPosting.vue")['default']>
 export const LazyBorrowOfficesKey: LazyComponent<typeof import("../app/components/BorrowOfficesKey/index.vue")['default']>
@@ -350,7 +353,6 @@ export const LazyLibraryMenuBarBorrower: LazyComponent<typeof import("../app/com
 export const LazyLogout: LazyComponent<typeof import("../app/components/Logout.vue")['default']>
 export const LazyMcoMenuBar: LazyComponent<typeof import("../app/components/McoMenuBar.vue")['default']>
 export const LazyMoodTicket: LazyComponent<typeof import("../app/components/MoodTicket.vue")['default']>
-export const LazyMyAnimoRunMyRuns: LazyComponent<typeof import("../app/components/MyAnimoRun/MyRuns.vue")['default']>
 export const LazyNPCC: LazyComponent<typeof import("../app/components/NPCC/index.vue")['default']>
 export const LazyNetworkLogo: LazyComponent<typeof import("../app/components/NetworkLogo.vue")['default']>
 export const LazyNewsAndUpdates: LazyComponent<typeof import("../app/components/NewsAndUpdates.vue")['default']>

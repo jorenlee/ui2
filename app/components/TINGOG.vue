@@ -12,7 +12,7 @@
           <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight">
             LSU <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-700 to-teal-600">Tingog</span>
           </h2>
-          <p class="text-white text-xs sm:text-sm mt-1 max-w-lg">
+          <p class="text-white text-xs sm:text-sm mt-1">
             Browse the latest issue of the official La Salle University research and literary publication.
           </p>
         </div>

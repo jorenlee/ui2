@@ -1,7 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, defineAsyncComponent, shallowRef, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import AnimoRunList from "~/components/AnimoRunList.vue";
 
 const router = useRouter();
 const route = useRoute();
@@ -317,6 +316,12 @@ const subMenuList = [
         icon: "fa-list",
         type: "button",
         view: "ViewAnimoRunList",
+      },
+      {
+        label: "Inventory",
+        icon: "fa-list",
+        type: "button",
+        view: "ViewAnimoRunInventory",
       },
     ],
   },
@@ -704,8 +709,10 @@ const lazyViewMap = {
   ViewDRSList: { loader: () => import("~/components/DocumentReviewSystem/List.vue"), class: "pb-32" },
   ViewDRSForm: { loader: () => import("~/components/DocumentReviewSystem/Form.vue"), class: "pb-20" },
   ViewRolePermissions: { loader: () => import("~/components/SuperAdminDashboardRolePermissions.vue"), class: "pb-32" },
-  ViewAnimoRunRegistration: { loader: () => import("~/components/AnimoRunRegistration.vue"), class: "pb-32" },
-  ViewAnimoRunList: { component: AnimoRunList, class: "pb-32" },
+  ViewAnimoRunRegistration: { loader: () => import("~/components/AnimoRun/RegistrationForm.vue"), class: "pb-32" },
+  ViewAnimoRunList: { loader: () => import("~/components/AnimoRun/RunnerList.vue"), class: "pb-32" },
+  ViewAnimoRunInventory: { loader: () => import("~/components/AnimoRun/Inventory.vue"), class: "pb-32" },
+  ViewMyAnimoRun: { loader: () => import("~/components/AnimoRun/MyRuns.vue"), class: "pb-32" },
   ViewAddCandidates: { loader: () => import("~/components/CommissionOnElection/AddCandidates.vue"), class: "pb-32 p-10" },
   ViewCurrentEnrolledStudents: { loader: () => import("~/components/CommissionOnElection/ListEnrolledStudents.vue"), class: "pb-32 p-10" },
   ViewStudentElectionResults: { loader: () => import("~/components/CommissionOnElection/StudentElectionResults.vue"), class: "pb-32 p-10" },
@@ -729,7 +736,6 @@ const lazyViewMap = {
   ViewOERList: { loader: () => import("~/components/OER/List.vue"), class: "pb-32" },
   ViewJurisDoctorAdmissionTestManagement: { loader: () => import("~/components/JurisDoctor/Admin.vue"), class: "pb-32" },
   ViewJurisDoctorAdmissionTest: { loader: () => import("~/components/JurisDoctor/Admission.vue"), class: "pb-32" },
-  ViewMyAnimoRun: { loader: () => import("~/components/MyAnimoRun/MyRuns.vue"), class: "pb-32" },
   ViewPSAList: { loader: () => import("~/components/PSA/List.vue"), class: "pb-32" },
   ViewLSUAnimoAI: { loader: () => import("~/components/LSUAnimoAIAdmin.vue"), class: "pb-32" },
   ViewETCRequestList: { loader: () => import("~/components/ETC/Dashboard.vue"), class: "pb-32" },

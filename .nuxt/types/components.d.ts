@@ -19,8 +19,10 @@ interface _GlobalComponents {
   ActiveEmployees: typeof import("../../app/components/ActiveEmployees.vue")['default']
   Activities: typeof import("../../app/components/Activities.vue")['default']
   Adsbygoogle: typeof import("../../app/components/Adsbygoogle.vue")['default']
-  AnimoRunList: typeof import("../../app/components/AnimoRunList.vue")['default']
-  AnimoRunRegistration: typeof import("../../app/components/AnimoRunRegistration.vue")['default']
+  AnimoRunInventory: typeof import("../../app/components/AnimoRun/Inventory.vue")['default']
+  AnimoRunMyRuns: typeof import("../../app/components/AnimoRun/MyRuns.vue")['default']
+  AnimoRunRegistrationForm: typeof import("../../app/components/AnimoRun/RegistrationForm.vue")['default']
+  AnimoRunRunnerList: typeof import("../../app/components/AnimoRun/RunnerList.vue")['default']
   Banner: typeof import("../../app/components/Banner.vue")['default']
   BlogPosting: typeof import("../../app/components/BlogPosting.vue")['default']
   BorrowOfficesKey: typeof import("../../app/components/BorrowOfficesKey/index.vue")['default']
@@ -104,7 +106,6 @@ interface _GlobalComponents {
   Logout: typeof import("../../app/components/Logout.vue")['default']
   McoMenuBar: typeof import("../../app/components/McoMenuBar.vue")['default']
   MoodTicket: typeof import("../../app/components/MoodTicket.vue")['default']
-  MyAnimoRunMyRuns: typeof import("../../app/components/MyAnimoRun/MyRuns.vue")['default']
   NPCC: typeof import("../../app/components/NPCC/index.vue")['default']
   NetworkLogo: typeof import("../../app/components/NetworkLogo.vue")['default']
   NewsAndUpdates: typeof import("../../app/components/NewsAndUpdates.vue")['default']
@@ -265,8 +266,10 @@ interface _GlobalComponents {
   LazyActiveEmployees: LazyComponent<typeof import("../../app/components/ActiveEmployees.vue")['default']>
   LazyActivities: LazyComponent<typeof import("../../app/components/Activities.vue")['default']>
   LazyAdsbygoogle: LazyComponent<typeof import("../../app/components/Adsbygoogle.vue")['default']>
-  LazyAnimoRunList: LazyComponent<typeof import("../../app/components/AnimoRunList.vue")['default']>
-  LazyAnimoRunRegistration: LazyComponent<typeof import("../../app/components/AnimoRunRegistration.vue")['default']>
+  LazyAnimoRunInventory: LazyComponent<typeof import("../../app/components/AnimoRun/Inventory.vue")['default']>
+  LazyAnimoRunMyRuns: LazyComponent<typeof import("../../app/components/AnimoRun/MyRuns.vue")['default']>
+  LazyAnimoRunRegistrationForm: LazyComponent<typeof import("../../app/components/AnimoRun/RegistrationForm.vue")['default']>
+  LazyAnimoRunRunnerList: LazyComponent<typeof import("../../app/components/AnimoRun/RunnerList.vue")['default']>
   LazyBanner: LazyComponent<typeof import("../../app/components/Banner.vue")['default']>
   LazyBlogPosting: LazyComponent<typeof import("../../app/components/BlogPosting.vue")['default']>
   LazyBorrowOfficesKey: LazyComponent<typeof import("../../app/components/BorrowOfficesKey/index.vue")['default']>
@@ -350,7 +353,6 @@ interface _GlobalComponents {
   LazyLogout: LazyComponent<typeof import("../../app/components/Logout.vue")['default']>
   LazyMcoMenuBar: LazyComponent<typeof import("../../app/components/McoMenuBar.vue")['default']>
   LazyMoodTicket: LazyComponent<typeof import("../../app/components/MoodTicket.vue")['default']>
-  LazyMyAnimoRunMyRuns: LazyComponent<typeof import("../../app/components/MyAnimoRun/MyRuns.vue")['default']>
   LazyNPCC: LazyComponent<typeof import("../../app/components/NPCC/index.vue")['default']>
   LazyNetworkLogo: LazyComponent<typeof import("../../app/components/NetworkLogo.vue")['default']>
   LazyNewsAndUpdates: LazyComponent<typeof import("../../app/components/NewsAndUpdates.vue")['default']>
