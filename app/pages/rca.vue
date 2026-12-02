@@ -138,7 +138,7 @@ async function submitPost() {
     if (!data.post?.id || !data.post?.moderation_status) throw new Error('The server did not confirm your submission. Please try again.');
     if (disposed) return;
     clearPhoto(); caption.value = ''; hashtagInput.value = '#RCA2026'; pendingRequestId = '';
-    entrySuccess.value = 'Your photo has been submitted for review. It will appear on the wall after a Super Admin approves it. Thank you for sharing!';
+    entrySuccess.value = 'Thank you for sharing!';
     clearTimeout(searchTimer); search.value = ''; activeTag.value = '';
     await loadGallery(true);
     if (photoSettings.authorized) await photoSettings.loadReview();
@@ -324,7 +324,7 @@ onBeforeUnmount(() => {
           <div>
             <p class="text-xs font-bold tracking-[0.12em] text-[#6a7a62]">THE RCA COMMUNITY GALLERY</p>
             <h2 id="wall-title" class="my-2 font-serif text-[1.8rem] font-normal leading-tight tracking-tight sm:text-[2.4rem]">Moments worth sharing<span class="text-[#9b9d65]">.</span></h2>
-            <p class="text-base text-[#69766c]">A little of the assembly, through everyone's lens.</p>
+           
           </div>
           <span class="hidden whitespace-nowrap rounded-full border border-[#dce2d8] px-3 py-1.5 text-xs text-[#63765e] sm:block lg:hidden 2xl:block">{{ visibleTotal }} {{ visibleTotal === 1 ? 'moment' : 'moments' }}</span>
         </div>
@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div role="group" aria-label="Filter by hashtag" class="mb-6 mt-5 flex flex-wrap gap-2">
-          <button type="button" :aria-pressed="!activeTag" class="max-w-full break-words rounded-full border border-[#dce2d8] px-3 py-1.5 text-sm text-[#53634e] aria-pressed:border-[#16563c] aria-pressed:bg-[#16563c] aria-pressed:text-white" @click="activeTag = ''">All moments</button>
+          <button type="button" :aria-pressed="!activeTag" class="max-w-full break-words rounded-full border border-[#dce2d8] px-3 py-1.5 text-sm text-[#53634e] aria-pressed:border-[#16563c] aria-pressed:bg-[#16563c] aria-pressed:text-white" @click="activeTag = ''">All</button>
           <button v-for="item in hashtags" :key="item.tag" type="button" :aria-pressed="activeTag === item.tag" class="max-w-full break-words rounded-full border border-[#dce2d8] px-3 py-1.5 text-sm text-[#53634e] aria-pressed:border-[#16563c] aria-pressed:bg-[#16563c] aria-pressed:text-white" @click="filterByTag(item.tag)">#{{ item.tag }} <span class="ml-1 opacity-70">{{ item.count }}</span></button>
           <button v-if="activeTag && !hashtags.some(item => item.tag === activeTag)" type="button" aria-pressed="true" class="max-w-full break-words rounded-full border border-[#16563c] bg-[#16563c] px-3 py-1.5 text-sm text-white" @click="activeTag = ''">#{{ activeTag }} ×</button>
         </div>
@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
         <div v-if="visibleLoading && !visiblePosts.length" class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3" aria-hidden="true">
           <div v-for="n in 6" :key="n" class="rounded-lg border border-[#dce2d8] bg-white p-3"><div class="aspect-square animate-pulse rounded bg-[#e9ede2] motion-reduce:animate-none"></div><span class="my-3.5 block h-2.5 w-[70%] rounded bg-[#edf0e8]"></span><span class="my-3.5 block h-2.5 w-2/5 rounded bg-[#edf0e8]"></span></div>
         </div>
-        <div v-else-if="visiblePosts.length" data-gallery :data-view="layout" class="grid gap-3 sm:gap-4" :class="layout === 'feed' ? 'mx-auto max-w-[620px] grid-cols-1' : 'grid-cols-2 xl:grid-cols-3'" :aria-busy="visibleLoading">
+        <div v-else-if="visiblePosts.length" data-gallery :data-view="layout" class="grid gap-3 sm:gap-4" :class="layout === 'feed' ? 'mx-auto max-w-[620px] grid-cols-1' : 'grid-cols-2 xl:grid-cols-5'" :aria-busy="visibleLoading">
           <article v-for="post in visiblePosts" :key="post.id" data-gallery-post class="min-w-0 overflow-hidden rounded-lg border border-[#dce2d8] bg-white">
             <div class="flex items-center gap-2 p-3" :class="layout === 'feed' ? 'sm:px-5 sm:py-4' : ''">
               <span aria-hidden="true" class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#e9eee0] text-xs font-bold text-[#516544]">{{ initials(post.display_name) }}</span>
@@ -431,9 +431,9 @@ onBeforeUnmount(() => {
             <div><p class="text-xs font-bold tracking-wide text-white">YOUR PERSPECTIVE BELONGS HERE</p>
               <h2 id="share-title" class="mt-1 font-serif text-[27px] font-normal leading-tight tracking-tight text-white">Share a moment.</h2></div>
           </div>
-          <p class="mb-5 mt-4 text-base text-[#69766c]">A photo. A few words. Your RCA story.</p>
+        
           <form @submit.prevent="submitPost">
-            <fieldset :disabled="uploading" class="m-0 min-w-0 border-0 p-0">
+            <fieldset :disabled="uploading" class="m-0 min-w-0 border-0 p-0 pt-3">
               <label for="rca-photo" class="relative mb-5 grid cursor-pointer place-items-center overflow-hidden rounded-lg border border-dashed border-[#b7c9ac] bg-[#f8faf3] focus-within:outline focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-[#b28a3e]" :class="previewUrl ? 'h-[230px]' : 'h-[166px]'">
                 <img v-if="previewUrl" :src="previewUrl" alt="Preview of your selected photo" class="h-full w-full object-contain" />
                 <span v-else class="flex flex-col items-center gap-2"><svg class="mb-1 h-8 w-8 text-[#8ba178]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 6"/></svg><strong class="text-sm font-medium">Choose an event photo</strong><small class="text-xs text-[#6e7a64]">JPG, PNG or WebP · Up to 25 MB</small></span>
@@ -456,7 +456,7 @@ onBeforeUnmount(() => {
               <div class="mt-5 flex items-start gap-2.5">
                 <input id="rca-privacy-consent" v-model="privacyConsent" type="checkbox" required class="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#16563c]" @change="changedDraft" />
                 <div class="text-xs leading-relaxed text-[#68765e]">
-                  <label for="rca-privacy-consent" class="cursor-pointer"><span class="font-semibold text-[#153c2c]">Data Privacy Consent</span> — I consent to La Salle University collecting and using my name, photo, caption and hashtags for the RCA Memory Wall, including public display after approval.</label> 
+                  <label for="rca-privacy-consent" class="cursor-pointer"><span class="font-semibold text-[#153c2c]">Data Privacy Consent</span> — I consent to La Salle University collecting data for the RCA Memory Wall.</label> 
                   <p><NuxtLink to="/data-privacy" target="_blank" rel="noopener noreferrer" class="font-medium text-[#16563c] underline hover:no-underline">Read the Data Privacy Notice<span class="sr-only"> (opens in a new tab)</span></NuxtLink></p>
                 </div>
               </div>
@@ -475,8 +475,20 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <footer class="mx-auto flex px-1 flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] py-5 text-xs text-[#6e7a64]">
-      <span class="tracking-wide text-[#677d5c]"><strong class="font-bold">ONE LA SALLE.</strong> MANY STORIES.</span><p class="order-3 w-full lg:order-none lg:w-auto text-center">RCA General Assembly 2026 · La Salle University Ozamiz, Inc.</p><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a>
+    <footer class=" lg:px-10 px-1 justify-between gap-5 border-t border-[#dce2d8] pt-5  text-xs text-[#6e7a64]">
+     
+     
+     <p class="text-center">
+      <span class="tracking-wide text-[#677d5c]">
+        
+      <strong class="font-bold">ONE LA SALLE.</strong> 
+      MANY STORIES.</span>
+    </p>
+        
+        <p class="order-3 w-full lg:order-none lg:w-auto text-center">RCA General Assembly 2026 · La Salle University Ozamiz, Inc.</p>
+      
+      
+      <p class="text-center"><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a></p>
 
       
     </footer>
@@ -489,7 +501,7 @@ onBeforeUnmount(() => {
       </div>
     </dialog>
 
-    <p class="w-fit mx-auto block text-center mb-10">
+    <div class="w-fit mx-auto block text-center ">
       
   
       
@@ -498,7 +510,7 @@ onBeforeUnmount(() => {
           <header class="flex items-center justify-center gap-3">
    
       <nav aria-label="RCA navigation" class="flex items-center gap-3 text-sm sm:gap-7">
-        <details v-if="signedIn" class="relative">
+        <details v-if="signedIn" class="relative py-5">
           <summary class="flex min-h-[44px] cursor-pointer list-none items-center gap-2 rounded-lg px-1 text-left">
             <img v-if="sessionUser.image" :src="sessionUser.image" alt="" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-full border border-[#dce2d8] object-cover" />
             <span v-else aria-hidden="true" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e9eee0] font-semibold">{{ initials(sessionUser.name || sessionUser.email || 'Admin') }}</span>
@@ -526,6 +538,6 @@ onBeforeUnmount(() => {
     </header>
   
   
-  </p>
+  </div>
   </main>
 </template>
