@@ -73,7 +73,7 @@ function choosePhoto(event) {
   if (!file) return;
   clearPhoto(); changedDraft();
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { entryError.value = 'Choose a JPG, PNG or WebP photo.'; return; }
-  if (!file.size || file.size > 10 * 1024 * 1024) { entryError.value = 'Choose a photo up to 10 MB.'; return; }
+  if (!file.size || file.size > 25 * 1024 * 1024) { entryError.value = 'Choose a photo up to 25 MB.'; return; }
   photo.value = file; previewUrl.value = URL.createObjectURL(file);
 }
 async function focusComposer() {
@@ -133,14 +133,14 @@ onBeforeUnmount(() => {
     </header>
 
     <section aria-labelledby="event-title" class="px-5 relative overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] pb-5 pt-6 text-[#f5f4e7] sm:pb-6 sm:pt-8">
-      <div class="lg:whitespace-nowrap lg:flex items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
+      <div class="lg:flex hidden lg:whitespace-nowrap lg:flex items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
         <p class="">AY 2026–2027<small class="block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
         <p class="mt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
       </div>
-      <div class="pb-8 pt-10 text-center sm:pt-12">
+      <div class="py-2 text-center">
         <p class="text-xs tracking-[0.075em] sm:text-sm sm:tracking-[0.19em]">RISK, COMPLIANCE &amp; AUDIT COMMISSION</p>
-        <h1 id="event-title" class="lg:my-6 my-2 font-serif text-[clamp(3.5rem,18vw,5.625rem)] font-normal leading-[0.88] tracking-[-0.035em] text-[17px] lg:text-[4rem] 2xl:text-[5rem] font-bold uppercase">General<span class="text-[1.04em] lg:pl-7 pl-2">Assembly</span></h1>
-        <div aria-hidden="true" class="mb-4 lg:mt-7 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
+        <h1 id="event-title" class="my-2 font-serif font-normal leading-[0.88] tracking-[-0.035em] lg:text-[40px] font-bold uppercase">General<span class="lg:pl-4 pl-2">Assembly</span></h1>
+        <div aria-hidden="true" class="my-2 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
         <p class="text-base leading-relaxed text-[#d9e3d2]">One Lasallian community.<br class="sm:hidden" /> A collection of shared moments.</p>
         <a href="#memory-wall" class="mt-5 inline-block rounded-full border border-[#b4d19a60] bg-[#b7d5960d] px-4 py-1.5 text-sm tracking-wide hover:bg-[#b7d59625]">#RCA2026</a>
       </div>
@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
             <fieldset :disabled="uploading" class="m-0 min-w-0 border-0 p-0">
               <label for="rca-photo" class="relative mb-5 grid cursor-pointer place-items-center overflow-hidden rounded-lg border border-dashed border-[#b7c9ac] bg-[#f8faf3] focus-within:outline focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-[#b28a3e]" :class="previewUrl ? 'h-[230px]' : 'h-[166px]'">
                 <img v-if="previewUrl" :src="previewUrl" alt="Preview of your selected photo" class="h-full w-full object-contain" />
-                <span v-else class="flex flex-col items-center gap-2"><svg class="mb-1 h-8 w-8 text-[#8ba178]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 6"/></svg><strong class="text-sm font-medium">Choose an event photo</strong><small class="text-xs text-[#6e7a64]">JPG, PNG or WebP · Up to 10 MB</small></span>
+                <span v-else class="flex flex-col items-center gap-2"><svg class="mb-1 h-8 w-8 text-[#8ba178]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 6"/></svg><strong class="text-sm font-medium">Choose an event photo</strong><small class="text-xs text-[#6e7a64]">JPG, PNG or WebP · Up to 25 MB</small></span>
                 <span v-if="previewUrl" class="pointer-events-none absolute bottom-2.5 rounded-full bg-[#103925de] px-4 py-1.5 text-xs text-white">Change photo</span>
                 <input id="rca-photo" ref="photoInput" type="file" accept="image/jpeg,image/png,image/webp" class="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="Choose your RCA event photo" @change="choosePhoto" />
               </label>
