@@ -134,13 +134,13 @@ onBeforeUnmount(() => {
 
     <section aria-labelledby="event-title" class="px-5 relative overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] pb-5 pt-6 text-[#f5f4e7] sm:pb-6 sm:pt-8">
       <div class="lg:whitespace-nowrap lg:flex items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
-        <p class="lg:text-left text-center">AY 2026–2027<small class="block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
-        <p class="lg:text-right text-center lg:pt-0 pt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
+        <p class="">AY 2026–2027<small class="block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
+        <p class="mt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
       </div>
       <div class="pb-8 pt-10 text-center sm:pt-12">
         <p class="text-xs tracking-[0.075em] sm:text-sm sm:tracking-[0.19em]">RISK, COMPLIANCE &amp; AUDIT COMMISSION</p>
-        <h1 id="event-title" class="my-6 font-serif text-[clamp(3.5rem,18vw,5.625rem)] font-normal leading-[0.88] tracking-[-0.035em] text-[30px] lg:text-[4rem] 2xl:text-[5rem]">General<span class="text-[1.04em] lg:pl-7 pl-2">Assembly</span></h1>
-        <div aria-hidden="true" class="mb-4 mt-7 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
+        <h1 id="event-title" class="lg:my-6 my-2 font-serif text-[clamp(3.5rem,18vw,5.625rem)] font-normal leading-[0.88] tracking-[-0.035em] text-[17px] lg:text-[4rem] 2xl:text-[5rem] font-bold uppercase">General<span class="text-[1.04em] lg:pl-7 pl-2">Assembly</span></h1>
+        <div aria-hidden="true" class="mb-4 lg:mt-7 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
         <p class="text-base leading-relaxed text-[#d9e3d2]">One Lasallian community.<br class="sm:hidden" /> A collection of shared moments.</p>
         <a href="#memory-wall" class="mt-5 inline-block rounded-full border border-[#b4d19a60] bg-[#b7d5960d] px-4 py-1.5 text-sm tracking-wide hover:bg-[#b7d59625]">#RCA2026</a>
       </div>
