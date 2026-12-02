@@ -291,55 +291,35 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="min-h-screen bg-[#ffffff] font-sans text-base leading-relaxed text-[#153c2c] [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_:focus-visible]:outline lg:px-10 px-2 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-[#b28a3e] [&_button:disabled]:cursor-default [&_button:disabled]:opacity-50">
-    <header class="flex items-center justify-between gap-3 py-3">
-      <NuxtLink to="/" class="text-xs font-bold tracking-wide sm:text-sm" aria-label="La Salle University home">
-       <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/20th%20Anniversary%20Emerald%20Logos-20260618T012425Z-3-001/20th%20Anniversary%20Emerald%20Logos/Emerald%20&%20Theme%20with%20Corp%20Logo%20Green.png" class="w-24">
-      </NuxtLink>
-      <nav aria-label="RCA navigation" class="flex items-center gap-3 text-sm sm:gap-7">
-        <details v-if="signedIn" class="relative">
-          <summary class="flex min-h-[44px] cursor-pointer list-none items-center gap-2 rounded-lg px-1 text-left">
-            <img v-if="sessionUser.image" :src="sessionUser.image" alt="" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-full border border-[#dce2d8] object-cover" />
-            <span v-else aria-hidden="true" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e9eee0] font-semibold">{{ initials(sessionUser.name || sessionUser.email || 'Admin') }}</span>
-            <span class="hidden min-w-0 sm:block"><span class="block max-w-[180px] truncate text-sm font-semibold">{{ sessionUser.name || 'Signed in' }}</span><span class="block max-w-[200px] truncate text-xs text-[#69766c]">{{ sessionUser.email }}</span></span>
-            <span class="sr-only">Account menu</span>
-          </summary>
-          <div class="absolute right-0 top-full z-20 mt-2 min-w-[220px] rounded-lg border border-[#dce2d8] bg-white p-3 shadow-lg">
-            <p class="break-words text-sm font-semibold uppercase">{{ sessionUser.name || 'Signed in' }}</p>
-            <p class="mt-1 break-words text-sm text-[#69766c]">{{ sessionUser.email }}</p>
-            <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-sm font-semibold hover:bg-[#edf2e7] uppercase text-center" @click="auth.logout({ redirect: false })">
+  <main class="min-h-screen bg-[#ffffff] font-sans text-base leading-relaxed text-[#153c2c] [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-[#b28a3e] [&_button:disabled]:cursor-default [&_button:disabled]:opacity-50">
 
-              <i class="fa fa-sign-out text-red-700"></i>
-            </button>
-          </div>
-        </details>
-        
-        <a href="#memory-wall" class="hidden hover:underline md:block">The memory wall</a>
-        <button type="button" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0b3d28] sm:px-5 sm:py-3" @click="focusComposer">
-          <span aria-hidden="true" class="text-xl font-normal leading-none">＋</span> Share <span class="lg:flex hidden">a moment</span>
-        </button>
-      </nav>
-    </header>
 
-    <section aria-labelledby="event-title" class="px-5 relative overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] pb-5 pt-6 text-[#f5f4e7] sm:pb-6 sm:pt-8">
+    <section aria-labelledby="event-title" class="px-5 relative overflow-hidden bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] py-3 text-[#f5f4e7] sm:pb-6 sm:pt-8">
       <div class="lg:flex hidden lg:whitespace-nowrap items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
         <p class="">AY 2026–2027<small class="block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
         <p class="lg:mt-0 mt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
       </div>
       <div class="py-2 text-center">
+
+           <NuxtLink to="/" class="block mx-auto w-fit text-xs font-bold tracking-wide sm:text-sm" aria-label="La Salle University home">
+       <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/20th%20Anniversary%20Emerald%20Logos-20260618T012425Z-3-001/20th%20Anniversary%20Emerald%20Logos/Emerald%20&%20Theme%20with%20Corp%20Logo.png" class="w-32 pb-3">
+      </NuxtLink>
         <p class="text-xs tracking-[0.075em] sm:text-sm sm:tracking-[0.19em]">RISK, COMPLIANCE &amp; AUDIT COMMISSION</p>
         <h1 id="event-title" class="my-2 font-serif leading-[0.88] tracking-[-0.035em] lg:text-[40px] font-bold uppercase">General<span class="lg:pl-4 pl-2">Assembly</span></h1>
         <div aria-hidden="true" class="my-2 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
         <p class="text-base leading-relaxed text-[#d9e3d2]">One Lasallian community.<br class="sm:hidden" /> A collection of shared moments.</p>
-        <a href="#memory-wall" class="mt-5 inline-block rounded-full border border-[#b4d19a60] bg-[#b7d5960d] px-4 py-1.5 text-sm tracking-wide hover:bg-[#b7d59625]">#RCA2026</a>
+        <a href="#memory-wall" class="my-2 inline-block rounded-full border border-[#b4d19a60] bg-[#b7d5960d] px-4 py-1.5 text-sm tracking-wide hover:bg-[#b7d59625]">#RCA2026</a>
+
+
+        
       </div>
-      <div class="flex justify-center gap-4 border-t border-[#d1e1c333] pt-5 text-xs tracking-[0.1em] text-[#cfdbc5] sm:justify-between">
+      <div class="flex justify-center gap-4  pt-5 text-xs tracking-[0.1em] text-[#cfdbc5] sm:justify-between">
         <span>DE LA SALLE PHILIPPINES</span><span class="hidden sm:inline">THE PEOPLE. THE CONNECTIONS. THE MEMORIES.</span>
       </div>
     </section>
 
-    <div class="mx-auto grid items-start gap-9 pb-16 pt-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 lg:pt-14 2xl:grid-cols-[minmax(0,1fr)_350px] 2xl:gap-9">
-      <section id="memory-wall" aria-labelledby="wall-title" class="min-w-0 scroll-mt-7">
+    <div class="lg:px-10 px-2 mx-auto grid items-start gap-9 pb-16 pt-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 lg:pt-14 2xl:grid-cols-[minmax(0,1fr)_350px] 2xl:gap-9">
+      <section id="memory-wall" aria-labelledby="wall-title" class="min-w-0 scroll-mt-7 lg:order-1 order-2">
         <div class="mb-6 flex items-center justify-between gap-3">
           <div>
             <p class="text-xs font-bold tracking-[0.12em] text-[#6a7a62]">THE RCA COMMUNITY GALLERY</p>
@@ -444,11 +424,12 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <aside class="lg:sticky lg:top-6">
-        <section id="share-moment" aria-labelledby="share-title" class="mx-auto w-full max-w-[580px] scroll-mt-6 rounded-xl border border-[#dce2d8] bg-white p-5 sm:p-7 lg:p-5 2xl:p-6">
-          <div class="flex items-center gap-3">
+      <aside class="lg:sticky lg:top-6 lg:order-2 order-1">
+        <section id="share-moment" aria-labelledby="share-title" class="mx-auto w-full max-w-[580px] scroll-mt-6 rounded-xl border border-[#dce2d8] bg-white p-5">
+          <div @click="focusComposer" class="flex items-center gap-3 bg-green-800 hover:bg-green-950 cursor-pointer rounded-2xl px-5 py-5 whitespace-nowrap shadow-2xl border-b-4 border-[#c9b878] via-[#f3e9ca] to-emerald-700">
             <span aria-hidden="true" class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-[#dbe3d3] bg-[#f0f4e9] text-[#5e7c4d]"><svg class="h-6 w-6" viewBox="0 0 24 24" fill="none"><path d="m8 6 2-3h4l2 3h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="4"/></svg></span>
-            <div><p class="text-xs font-bold tracking-wide text-[#6a7a62]">YOUR PERSPECTIVE BELONGS HERE</p><h2 id="share-title" class="mt-1 font-serif text-[27px] font-normal leading-tight tracking-tight">Share a moment.</h2></div>
+            <div><p class="text-xs font-bold tracking-wide text-white">YOUR PERSPECTIVE BELONGS HERE</p>
+              <h2 id="share-title" class="mt-1 font-serif text-[27px] font-normal leading-tight tracking-tight text-white">Share a moment.</h2></div>
           </div>
           <p class="mb-5 mt-4 text-base text-[#69766c]">A photo. A few words. Your RCA story.</p>
           <form @submit.prevent="submitPost">
@@ -508,9 +489,43 @@ onBeforeUnmount(() => {
       </div>
     </dialog>
 
-    <p class="w-full block text-center"><a href="/api/auth/google?return_to=/rca" class="text-sm hover:underline py-2">
+    <p class="w-fit mx-auto block text-center mb-10">
+      
+  
+      
+
+  
+          <header class="flex items-center justify-center gap-3">
+   
+      <nav aria-label="RCA navigation" class="flex items-center gap-3 text-sm sm:gap-7">
+        <details v-if="signedIn" class="relative">
+          <summary class="flex min-h-[44px] cursor-pointer list-none items-center gap-2 rounded-lg px-1 text-left">
+            <img v-if="sessionUser.image" :src="sessionUser.image" alt="" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-full border border-[#dce2d8] object-cover" />
+            <span v-else aria-hidden="true" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e9eee0] font-semibold">{{ initials(sessionUser.name || sessionUser.email || 'Admin') }}</span>
+            <span class=" min-w-0"><span class="block max-w-[180px] truncate text-sm font-semibold">{{ sessionUser.name || 'Signed in' }}</span><span class="block max-w-[200px] truncate text-xs text-[#69766c]">{{ sessionUser.email }}</span></span>
+            <span class="sr-only">Account menu</span>
+          </summary>
+          <div class="  top-full z-20 mt-2 min-w-[220px] rounded-lg border border-[#dce2d8] bg-white p-3 shadow-lg">
+            <p class="break-words text-sm font-semibold uppercase">{{ sessionUser.name || 'Signed in' }}</p>
+            <p class="mt-1 break-words text-sm text-[#69766c]">{{ sessionUser.email }}</p>
+            <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-sm font-semibold hover:bg-[#edf2e7] uppercase text-center" @click="auth.logout({ redirect: false })">
+
+              <i class="fa fa-sign-out text-red-700"></i>
+            </button>
+          </div>
+        </details>
+        
+
+              <a v-else href="/api/auth/google?return_to=/rca" class="text-sm hover:underline py-2">
 
       <i class="fa fa-lock"></i>
-    </a></p>
+    </a>
+        
+       
+      </nav>
+    </header>
+  
+  
+  </p>
   </main>
 </template>

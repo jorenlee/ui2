@@ -47,7 +47,7 @@ useHead({
     <section id="hero" class="relative bg-white">
       <div class="flex flex-col">
       <Header/>
-      <section id="rca-banner" aria-labelledby="rca-banner-title" class="border-b-4 border-[#c9b878] via-[#f3e9ca] to-emerald-700  relative isolate flex items-center overflow-hidden bg-[#082e21] text-white">
+      <section id="rca-banner" aria-labelledby="rca-banner-title" class="border-b-4 border-[#c9b878] via-[#f3e9ca] to-emerald-700 relative isolate flex items-center overflow-hidden bg-[#082e21] text-white">
         <div class="w-full">
           <div aria-hidden="true" class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,#36734c80,transparent_60%),linear-gradient(115deg,transparent_50%,#b9a36312)]"></div>
         <div aria-hidden="true" class="pointer-events-none absolute -right-24 -top-40 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/20"></div>
