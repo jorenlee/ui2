@@ -25,11 +25,14 @@ const controllers = new Set();
 async function request(url, options = {}) {
   const controller = new AbortController();
   controllers.add(controller);
-  const timeout = setTimeout(() => controller.abort(), options.method === 'POST' ? 60000 : 20000);
+  const timeout = setTimeout(() => controller.abort(), options.method === 'POST' ? 120000 : 20000);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal, cache: 'no-store' });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || (response.status === 413 ? 'This photo is too large for the server. Try a smaller photo.' : 'We could not reach the gallery. Please try again.'));
+    if (!response.ok) {
+      const msg = data.error || data.detail || (response.status === 413 ? 'This photo is too large for the server. Try a smaller photo.' : 'We could not reach the gallery. Please try again.');
+      throw new Error(msg);
+    }
     return data;
   } finally { clearTimeout(timeout); controllers.delete(controller); }
 }
@@ -72,9 +75,46 @@ function choosePhoto(event) {
   const file = event.target.files?.[0];
   if (!file) return;
   clearPhoto(); changedDraft();
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { entryError.value = 'Choose a JPG, PNG or WebP photo.'; return; }
+  const allowedTypes = ['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp'];
+  const validExt = /\.(?:jpe?g|png|webp)$/i.test(file.name || '');
+  if (!(allowedTypes.includes(file.type) || (!file.type && validExt) || validExt)) {
+    entryError.value = 'Choose a JPG, PNG or WebP photo.';
+    return;
+  }
   if (!file.size || file.size > 25 * 1024 * 1024) { entryError.value = 'Choose a photo up to 25 MB.'; return; }
   photo.value = file; previewUrl.value = URL.createObjectURL(file);
+}
+async function optimizePhotoForUpload(file) {
+  if (!file || typeof document === 'undefined') return file;
+  const maxDimension = 2400;
+  const shouldResize = file.size > 3 * 1024 * 1024;
+  if (!shouldResize) return file;
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = objectUrl;
+    });
+    const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const targetW = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const targetH = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob || blob.size >= file.size) return file;
+    const baseName = (file.name || 'photo.jpg').replace(/\.[^.]+$/, '');
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 async function focusComposer() {
   document.getElementById('share-moment')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
@@ -84,10 +124,11 @@ async function submitPost() {
   if (!canSubmit.value) return;
   uploading.value = true; entryError.value = ''; entrySuccess.value = '';
   pendingRequestId ||= crypto.randomUUID();
-  const body = new FormData();
-  body.append('request_id', pendingRequestId); body.append('display_name', displayName.value.trim());
-  body.append('caption', caption.value.trim()); body.append('hashtags', parsedTags.value.map(tag => `#${tag}`).join(' ')); body.append('photo', photo.value);
   try {
+    const preparedPhoto = await optimizePhotoForUpload(photo.value);
+    const body = new FormData();
+    body.append('request_id', pendingRequestId); body.append('display_name', displayName.value.trim());
+    body.append('caption', caption.value.trim()); body.append('hashtags', parsedTags.value.map(tag => `#${tag}`).join(' ')); body.append('photo', preparedPhoto);
     const data = await request(apiUrl, { method: 'POST', body });
     if (!data.post?.photo_url) throw new Error('The server did not confirm your post. Refresh the gallery before retrying.');
     if (disposed) return;
@@ -96,6 +137,7 @@ async function submitPost() {
     clearTimeout(searchTimer); search.value = ''; activeTag.value = '';
     await loadGallery(true);
   } catch (error) {
+    console.error('RCA upload error:', error);
     if (!disposed) entryError.value = error.name === 'AbortError' ? 'Your upload timed out. Retry to check and recover the same post.' : error.message;
   } finally { if (!disposed) uploading.value = false; }
 }
@@ -133,13 +175,13 @@ onBeforeUnmount(() => {
     </header>
 
     <section aria-labelledby="event-title" class="px-5 relative overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] pb-5 pt-6 text-[#f5f4e7] sm:pb-6 sm:pt-8">
-      <div class="lg:flex hidden lg:whitespace-nowrap lg:flex items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
+      <div class="lg:flex hidden lg:whitespace-nowrap items-start justify-between gap-3 text-xs font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
         <p class="">AY 2026–2027<small class="block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
-        <p class="mt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
+        <p class="lg:mt-0 mt-5">DECEMBER 2–5, 2026<small class="lg:ml-auto block text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
       </div>
       <div class="py-2 text-center">
         <p class="text-xs tracking-[0.075em] sm:text-sm sm:tracking-[0.19em]">RISK, COMPLIANCE &amp; AUDIT COMMISSION</p>
-        <h1 id="event-title" class="my-2 font-serif font-normal leading-[0.88] tracking-[-0.035em] lg:text-[40px] font-bold uppercase">General<span class="lg:pl-4 pl-2">Assembly</span></h1>
+        <h1 id="event-title" class="my-2 font-serif leading-[0.88] tracking-[-0.035em] lg:text-[40px] font-bold uppercase">General<span class="lg:pl-4 pl-2">Assembly</span></h1>
         <div aria-hidden="true" class="my-2 flex justify-center gap-8"><span class="h-px w-14 bg-[#c5d1af66]"></span><span class="h-px w-14 bg-[#c5d1af66]"></span></div>
         <p class="text-base leading-relaxed text-[#d9e3d2]">One Lasallian community.<br class="sm:hidden" /> A collection of shared moments.</p>
         <a href="#memory-wall" class="mt-5 inline-block rounded-full border border-[#b4d19a60] bg-[#b7d5960d] px-4 py-1.5 text-sm tracking-wide hover:bg-[#b7d59625]">#RCA2026</a>
