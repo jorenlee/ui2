@@ -83,7 +83,7 @@ useHead({
           </div>
           <figure class="mx-auto w-44 max-w-full sm:w-52 lg:w-56 xl:w-60">
             <img
-              src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/DLSP.png"
+              src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/DLSP2026.jpg"
               alt="School logos of the De La Salle Philippines Lasallian community"
               width="360"
               height="720"
