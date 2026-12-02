@@ -19,14 +19,15 @@ function page(fetch) {
   const mounted = [], unmounted = [], calls = [];
   const scope = Vue.effectScope();
   const vue = { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) };
-  const component = new Function('Vue', 'useRuntimeConfig', 'useHead', 'fetch',
-    `const { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } = Vue;\n${compiled}`)(
+  const component = new Function('Vue', 'useRuntimeConfig', 'useHead', 'fetch', 'useAuth',
+    `const { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } = Vue;\n${compiled}`)(
     vue, () => ({ public: { apiUrl: 'https://example.com/prefix/' } }), () => {},
     async (url, options) => { calls.push({ url, options }); return fetch(url, options); },
+    () => ({ token: Vue.ref(null), init() {} }),
   );
   return {
     state: scope.run(() => component.setup({}, { expose() {} })), calls,
-    mount: () => mounted[0](),
+    mount: () => Promise.all(mounted.map(fn => fn())),
     dispose: () => { unmounted.forEach(fn => fn()); scope.stop(); },
   };
 }
@@ -81,7 +82,7 @@ test('failed uploads keep the draft and retry ID; success clears the photo and r
   const subject = page(async (_url, options) => {
     if (options.method === 'POST') {
       attempts++;
-      return attempts === 1 ? Response.json({ error: 'Please retry' }, { status: 503 }) : Response.json({ post: savedPost }, { status: 201 });
+      return attempts === 1 ? Response.json({ error: 'Please retry' }, { status: 503 }) : Response.json({ post: { ...savedPost, photo_url: null, moderation_status: 'pending' } }, { status: 201 });
     }
     return Response.json({ ...emptyGallery, posts: [savedPost], total_posts: 1, count: 1 });
   });
@@ -101,7 +102,7 @@ test('failed uploads keep the draft and retry ID; success clears the photo and r
     assert.equal(subject.state.previewUrl.value, '');
     assert.equal(subject.state.caption.value, '');
     assert.equal(subject.state.posts.value[0].id, 'post-1');
-    assert.match(subject.state.entrySuccess.value, /on the wall/);
+    assert.match(subject.state.entrySuccess.value, /after a Super Admin approves/);
   } finally { subject.dispose(); }
 });
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 
 useHead({
   title: 'RCA General Assembly 2026 · The Memory Wall | La Salle University',
@@ -7,6 +7,10 @@ useHead({
 });
 
 const config = useRuntimeConfig();
+const auth = useAuth();
+const sessionReady = ref(false);
+const signedIn = computed(() => sessionReady.value && !!auth.token.value);
+const sessionUser = computed(() => auth.user?.value || {});
 const apiUrl = `${String(config.public.apiUrl).replace(/\/$/, '')}/api/rca/posts/`;
 const posts = ref([]), hashtags = ref([]), totalPosts = ref(0), matchCount = ref(0);
 const activeTag = ref(''), search = ref(''), layout = ref('grid');
@@ -130,12 +134,13 @@ async function submitPost() {
     body.append('request_id', pendingRequestId); body.append('display_name', displayName.value.trim());
     body.append('caption', caption.value.trim()); body.append('hashtags', parsedTags.value.map(tag => `#${tag}`).join(' ')); body.append('photo', preparedPhoto);
     const data = await request(apiUrl, { method: 'POST', body });
-    if (!data.post?.photo_url) throw new Error('The server did not confirm your post. Refresh the gallery before retrying.');
+    if (!data.post?.id || !data.post?.moderation_status) throw new Error('The server did not confirm your submission. Please try again.');
     if (disposed) return;
     clearPhoto(); caption.value = ''; hashtagInput.value = '#RCA2026'; pendingRequestId = '';
-    entrySuccess.value = 'Your moment is on the wall. Thank you for sharing!';
+    entrySuccess.value = 'Your photo has been submitted for review. It will appear on the wall after a Super Admin approves it. Thank you for sharing!';
     clearTimeout(searchTimer); search.value = ''; activeTag.value = '';
     await loadGallery(true);
+    if (photoSettings.authorized) await photoSettings.loadReview();
   } catch (error) {
     console.error('RCA upload error:', error);
     if (!disposed) entryError.value = error.name === 'AbortError' ? 'Your upload timed out. Retry to check and recover the same post.' : error.message;
@@ -151,9 +156,133 @@ function closePhoto() { photoDialog.value?.close(); }
 watch([activeTag, search], () => {
   ++generation; clearTimeout(searchTimer);
   posts.value = []; page.value = 0; hasMore.value = false; loading.value = true; galleryError.value = '';
-  searchTimer = setTimeout(() => loadGallery(true), 300);
+  if (photoSettings.authorized) photoSettings.invalidate();
+  searchTimer = setTimeout(() => refreshGallery(), 300);
 });
-onMounted(() => loadGallery());
+onMounted(() => {
+  auth.init(); sessionReady.value = true;
+  if (typeof window !== 'undefined') {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('token')) {
+      url.searchParams.delete('token');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
+  return loadGallery();
+});
+
+function createPhotoSettings() {
+  const config = useRuntimeConfig();
+  const { token } = auth;
+  const endpoint = `${String(config.public.apiUrl).replace(/\/$/, '')}/api/rca/moderation/`;
+  const authorized = ref(false), posts = ref([]), selected = ref([]);
+  const expanded = ref(false);
+  const status = ref('all'), page = ref(1), count = ref(0), hasMore = ref(false);
+  const loading = ref(false), saving = ref(false), error = ref(''), success = ref('');
+  const allSelected = computed(() => posts.value.length > 0 && posts.value.every(post => selected.value.includes(post.id)));
+  let generation = 0, disposed = false;
+  const controllers = new Set();
+
+  async function api(options = {}, query = '') {
+    const controller = new AbortController();
+    controllers.add(controller);
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(`${endpoint}${query}`, { ...options, cache: 'no-store', signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok) {
+        const failure = new Error(data.error || data.detail || 'Unable to update gallery approval.');
+        failure.status = response.status;
+        throw failure;
+      }
+      return data;
+    } finally { clearTimeout(timeout); controllers.delete(controller); }
+  }
+
+  async function loadReview(targetPage = 1) {
+    const current = ++generation;
+    loading.value = true; error.value = ''; selected.value = [];
+    try {
+      const params = new URLSearchParams({ status: status.value, page: String(targetPage) });
+      if (activeTag.value) params.set('hashtag', activeTag.value);
+      if (search.value.trim()) params.set('q', search.value.trim());
+      const data = await api({}, `?${params}`);
+      if (disposed || current !== generation) return;
+      if (!Array.isArray(data.posts)) throw new Error('The review queue is unavailable. Try again.');
+      authorized.value = true; posts.value = data.posts; count.value = data.count;
+      page.value = targetPage; hasMore.value = data.has_more;
+    } catch (err) {
+      if (!disposed && current === generation) {
+        if (err.status === 401 || err.status === 403) clearAccess();
+        error.value = err.name === 'AbortError' ? 'The review queue took too long to respond. Try again.' : err.message;
+      }
+    } finally { if (!disposed && current === generation) loading.value = false; }
+  }
+
+  function toggleAll() { selected.value = allSelected.value ? [] : posts.value.map(post => post.id); }
+  function toggleControls() {
+    if (!authorized.value || saving.value || loading.value) return;
+    expanded.value = !expanded.value;
+  }
+  function changeStatus(value) {
+    if (saving.value || loading.value) return;
+    status.value = value; success.value = ''; posts.value = []; loadReview();
+  }
+  async function review(action, ids = selected.value) {
+    if (!authorized.value || saving.value || loading.value || !ids.length) return;
+    saving.value = true; error.value = ''; success.value = '';
+    const reviewingToken = token.value;
+    try {
+      const data = await api({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ids }) });
+      if (disposed || reviewingToken !== token.value || !authorized.value) return;
+      success.value = `${data.updated} ${data.updated === 1 ? 'photo' : 'photos'} ${action === 'approve' ? 'approved for public view' : 'rejected and hidden from public view'}.`;
+      closePhoto(); selectedPost.value = null;
+      await loadGallery(true);
+      await loadReview();
+    } catch (err) {
+      if (!disposed && reviewingToken === token.value) {
+        if (err.status === 401 || err.status === 403) clearAccess();
+        error.value = err.name === 'AbortError' ? 'The update timed out. Refresh to check approval before retrying.' : err.message;
+      }
+    } finally { if (!disposed) saving.value = false; }
+  }
+  async function setPublicView(post, event) {
+    const input = event.target;
+    const wasPublic = post.is_public === true;
+    const makePublic = input.checked;
+    // The checkbox reflects the saved state until the server confirms the change.
+    input.checked = wasPublic;
+    if (!authorized.value || saving.value || loading.value || makePublic === wasPublic) return;
+    await review(makePublic ? 'approve' : 'reject', [post.id]);
+  }
+  function invalidate() {
+    ++generation; posts.value = []; selected.value = []; loading.value = true;
+  }
+  function clearAccess() {
+    authorized.value = false; expanded.value = false; posts.value = []; selected.value = [];
+    closePhoto(); selectedPost.value = null;
+  }
+  onMounted(() => {
+    watch(token, value => {
+      ++generation; controllers.forEach(controller => controller.abort());
+      clearAccess(); success.value = ''; error.value = ''; loading.value = false;
+      if (value) loadReview();
+    }, { immediate: true });
+  });
+  onBeforeUnmount(() => { disposed = true; ++generation; controllers.forEach(controller => controller.abort()); });
+  return { authorized, expanded, posts, selected, status, page, count, hasMore, loading, saving, error, success,
+    allSelected, loadReview, toggleAll, toggleControls, changeStatus, review, setPublicView, invalidate };
+}
+const photoSettings = reactive(createPhotoSettings());
+const visiblePosts = computed(() => photoSettings.authorized ? photoSettings.posts : posts.value);
+const visibleLoading = computed(() => photoSettings.authorized ? photoSettings.loading : loading.value);
+const visibleError = computed(() => photoSettings.authorized ? photoSettings.error : galleryError.value);
+const visibleCount = computed(() => photoSettings.authorized ? photoSettings.count : matchCount.value);
+const visibleTotal = computed(() => photoSettings.authorized ? photoSettings.count : totalPosts.value);
+function refreshGallery() {
+  return Promise.all([loadGallery(true), ...(auth.token.value ? [photoSettings.loadReview()] : [])]);
+}
+
 onBeforeUnmount(() => {
   disposed = true; ++generation; clearTimeout(searchTimer);
   controllers.forEach(controller => controller.abort()); clearPhoto();
@@ -166,7 +295,21 @@ onBeforeUnmount(() => {
       <NuxtLink to="/" class="text-xs font-bold tracking-wide sm:text-sm" aria-label="La Salle University home">
        <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/20th%20Anniversary%20Emerald%20Logos-20260618T012425Z-3-001/20th%20Anniversary%20Emerald%20Logos/Emerald%20&%20Theme%20with%20Corp%20Logo%20Green.png" class="w-24">
       </NuxtLink>
-      <nav aria-label="RCA navigation" class="flex items-center gap-7 text-sm">
+      <nav aria-label="RCA navigation" class="flex items-center gap-3 text-sm sm:gap-7">
+        <details v-if="signedIn" class="relative">
+          <summary class="flex min-h-[44px] cursor-pointer list-none items-center gap-2 rounded-lg px-1 text-left">
+            <img v-if="sessionUser.image" :src="sessionUser.image" alt="" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-full border border-[#dce2d8] object-cover" />
+            <span v-else aria-hidden="true" class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e9eee0] font-semibold">{{ initials(sessionUser.name || sessionUser.email || 'Admin') }}</span>
+            <span class="hidden min-w-0 sm:block"><span class="block max-w-[180px] truncate text-sm font-semibold">{{ sessionUser.name || 'Signed in' }}</span><span class="block max-w-[200px] truncate text-xs text-[#69766c]">{{ sessionUser.email }}</span></span>
+            <span class="sr-only">Account menu</span>
+          </summary>
+          <div class="absolute right-0 top-full z-20 mt-2 min-w-[220px] rounded-lg border border-[#dce2d8] bg-white p-3 shadow-lg">
+            <p class="break-words text-sm font-semibold">{{ sessionUser.name || 'Signed in' }}</p>
+            <p class="mt-1 break-words text-sm text-[#69766c]">{{ sessionUser.email }}</p>
+            <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-left text-sm font-semibold hover:bg-[#edf2e7]" @click="auth.logout({ redirect: false })">Sign out</button>
+          </div>
+        </details>
+        <a v-else href="/api/auth/google?return_to=/rca" class="text-sm hover:underline">Admin login</a>
         <a href="#memory-wall" class="hidden hover:underline md:block">The memory wall</a>
         <button type="button" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0b3d28] sm:px-5 sm:py-3" @click="focusComposer">
           <span aria-hidden="true" class="text-xl font-normal leading-none">＋</span> Share <span class="lg:flex hidden">a moment</span>
@@ -199,7 +342,7 @@ onBeforeUnmount(() => {
             <h2 id="wall-title" class="my-2 font-serif text-[1.8rem] font-normal leading-tight tracking-tight sm:text-[2.4rem]">Moments worth sharing<span class="text-[#9b9d65]">.</span></h2>
             <p class="text-base text-[#69766c]">A little of the assembly, through everyone's lens.</p>
           </div>
-          <span class="hidden whitespace-nowrap rounded-full border border-[#dce2d8] px-3 py-1.5 text-xs text-[#63765e] sm:block lg:hidden 2xl:block">{{ totalPosts }} {{ totalPosts === 1 ? 'moment' : 'moments' }}</span>
+          <span class="hidden whitespace-nowrap rounded-full border border-[#dce2d8] px-3 py-1.5 text-xs text-[#63765e] sm:block lg:hidden 2xl:block">{{ visibleTotal }} {{ visibleTotal === 1 ? 'moment' : 'moments' }}</span>
         </div>
 
         <div class="flex gap-2 sm:gap-2.5">
@@ -212,7 +355,33 @@ onBeforeUnmount(() => {
             <button type="button" :aria-pressed="layout === 'grid'" aria-label="Grid view" class="grid w-8 place-items-center rounded text-[#7d897b] aria-pressed:bg-[#e7eee2] aria-pressed:text-[#315d3b] sm:w-9" @click="layout = 'grid'"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
             <button type="button" :aria-pressed="layout === 'feed'" aria-label="Feed view" class="grid w-8 place-items-center rounded text-[#7d897b] aria-pressed:bg-[#e7eee2] aria-pressed:text-[#315d3b] sm:w-9" @click="layout = 'feed'"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="10" rx="1"/><path d="M4 18h16M4 21h10"/></svg></button>
           </div>
-          <button type="button" class="grid w-10 shrink-0 place-items-center rounded-lg border border-[#dce2d8] bg-white text-[#7d897b] hover:bg-[#edf2e7] sm:w-11" :disabled="loading" aria-label="Refresh gallery" @click="loadGallery(true)"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 8a8 8 0 1 0 0 8M20 3v5h-5"/></svg></button>
+          <button v-if="photoSettings.authorized" type="button" aria-controls="rca-public-view-controls" :aria-expanded="photoSettings.expanded" :disabled="photoSettings.loading || photoSettings.saving" class="flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg border border-[#b7c9ac] bg-white px-3 text-sm font-semibold text-[#16563c] hover:bg-[#edf2e7]" @click="photoSettings.toggleControls">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 3-.6 2.2-2 .9-2-.6-2 3.5 1.5 1.7v2.6L2.4 15l2 3.5 2-.6 2 .9L9 21h4l.6-2.2 2-.9 2 .6 2-3.5-1.5-1.7v-2.6L19.6 9l-2-3.5-2 .6-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/></svg>
+            <span class="hidden sm:inline">Settings</span><span class="sr-only sm:hidden">Gallery settings</span>
+          </button>
+          <button type="button" class="grid w-10 shrink-0 place-items-center rounded-lg border border-[#dce2d8] bg-white text-[#7d897b] hover:bg-[#edf2e7] sm:w-11" :disabled="visibleLoading || photoSettings.saving" aria-label="Refresh gallery" @click="refreshGallery"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 8a8 8 0 1 0 0 8M20 3v5h-5"/></svg></button>
+        </div>
+
+        <div v-if="photoSettings.authorized" class="mt-4 space-y-3" aria-label="Photo public view controls">
+          <div class="flex flex-wrap items-center gap-3 rounded-lg border border-[#b7c9ac] bg-[#f8faf3] p-3">
+            <label class="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" class="h-5 w-5 accent-[#16563c]" :checked="photoSettings.allSelected" :indeterminate="photoSettings.selected.length > 0 && !photoSettings.allSelected" :disabled="photoSettings.loading || photoSettings.saving || !visiblePosts.length" @change="photoSettings.toggleAll" />
+              Select all shown
+            </label>
+            <span class="text-sm text-[#63765e]" role="status">{{ photoSettings.selected.length }} selected</span>
+            <div class="flex flex-wrap gap-2 sm:ml-auto">
+              <button type="button" class="min-h-[44px] rounded-lg bg-[#16563c] px-4 py-2 text-sm font-semibold text-white" :disabled="photoSettings.loading || photoSettings.saving || !photoSettings.selected.length" @click="photoSettings.review('approve')">{{ photoSettings.saving ? 'Saving…' : 'Make selected public' }}</button>
+              <button type="button" class="min-h-[44px] rounded-lg border border-[#cda896] bg-white px-4 py-2 text-sm font-semibold text-[#8c3f2e]" :disabled="photoSettings.loading || photoSettings.saving || !photoSettings.selected.length" @click="photoSettings.review('reject')">Hide selected</button>
+            </div>
+          </div>
+          <div v-if="photoSettings.expanded" id="rca-public-view-controls" class="rounded-lg border border-[#dce2d8] p-3">
+            <h3 class="text-sm font-semibold">Gallery settings</h3>
+            <p class="mt-1 text-sm text-[#63765e]">Review photos, then use the Public view checkbox or select several photos to change visibility together.</p>
+            <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Filter photos by approval status">
+              <button v-for="item in [{ value: 'all', label: 'All photos' }, { value: 'pending', label: 'Pending approval' }, { value: 'approved', label: 'Public' }, { value: 'rejected', label: 'Hidden' }]" :key="item.value" type="button" :aria-pressed="photoSettings.status === item.value" :disabled="photoSettings.loading || photoSettings.saving" class="rounded-full border border-[#b7c9ac] bg-white px-4 py-2 text-sm aria-pressed:bg-[#16563c] aria-pressed:text-white" @click="photoSettings.changeStatus(item.value)">{{ item.label }}</button>
+            </div>
+          </div>
+          <p v-if="photoSettings.success" role="status" class="rounded-lg bg-[#edf6e7] p-3 text-sm text-[#286041]">{{ photoSettings.success }}</p>
         </div>
 
         <div role="group" aria-label="Filter by hashtag" class="mb-6 mt-5 flex flex-wrap gap-2">
@@ -220,31 +389,42 @@ onBeforeUnmount(() => {
           <button v-for="item in hashtags" :key="item.tag" type="button" :aria-pressed="activeTag === item.tag" class="max-w-full break-words rounded-full border border-[#dce2d8] px-3 py-1.5 text-sm text-[#53634e] aria-pressed:border-[#16563c] aria-pressed:bg-[#16563c] aria-pressed:text-white" @click="filterByTag(item.tag)">#{{ item.tag }} <span class="ml-1 opacity-70">{{ item.count }}</span></button>
           <button v-if="activeTag && !hashtags.some(item => item.tag === activeTag)" type="button" aria-pressed="true" class="max-w-full break-words rounded-full border border-[#16563c] bg-[#16563c] px-3 py-1.5 text-sm text-white" @click="activeTag = ''">#{{ activeTag }} ×</button>
         </div>
-        <p class="sr-only" role="status">{{ loading ? 'Loading gallery' : `${matchCount} matching moments` }}</p>
-        <div v-if="galleryError" class="mb-5 rounded-lg border border-[#e1c7b8] bg-[#fff7ee] p-6 text-sm text-[#7b4c30]" role="alert">
-          <strong>The wall is taking a moment.</strong><p class="my-2">{{ galleryError }}</p><button type="button" class="py-1 underline" :disabled="loading" @click="loadGallery(true)">Try again</button>
+        <p class="sr-only" role="status">{{ visibleLoading ? 'Loading gallery' : `${visibleCount} matching moments` }}</p>
+        <div v-if="visibleError" class="mb-5 rounded-lg border border-[#e1c7b8] bg-[#fff7ee] p-6 text-sm text-[#7b4c30]" role="alert">
+          <strong>The wall is taking a moment.</strong><p class="my-2">{{ visibleError }}</p><button type="button" class="py-1 underline" :disabled="visibleLoading" @click="refreshGallery">Try again</button>
         </div>
-        <div v-if="loading && !posts.length" class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3" aria-hidden="true">
+        <div v-if="visibleLoading && !visiblePosts.length" class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3" aria-hidden="true">
           <div v-for="n in 6" :key="n" class="rounded-lg border border-[#dce2d8] bg-white p-3"><div class="aspect-square animate-pulse rounded bg-[#e9ede2] motion-reduce:animate-none"></div><span class="my-3.5 block h-2.5 w-[70%] rounded bg-[#edf0e8]"></span><span class="my-3.5 block h-2.5 w-2/5 rounded bg-[#edf0e8]"></span></div>
         </div>
-        <div v-else-if="posts.length" data-gallery :data-view="layout" class="grid gap-3 sm:gap-4" :class="layout === 'feed' ? 'mx-auto max-w-[620px] grid-cols-1' : 'grid-cols-2 xl:grid-cols-3'" :aria-busy="loading">
-          <article v-for="post in posts" :key="post.id" data-gallery-post class="min-w-0 overflow-hidden rounded-lg border border-[#dce2d8] bg-white">
+        <div v-else-if="visiblePosts.length" data-gallery :data-view="layout" class="grid gap-3 sm:gap-4" :class="layout === 'feed' ? 'mx-auto max-w-[620px] grid-cols-1' : 'grid-cols-2 xl:grid-cols-3'" :aria-busy="visibleLoading">
+          <article v-for="post in visiblePosts" :key="post.id" data-gallery-post class="min-w-0 overflow-hidden rounded-lg border border-[#dce2d8] bg-white">
             <div class="flex items-center gap-2 p-3" :class="layout === 'feed' ? 'sm:px-5 sm:py-4' : ''">
               <span aria-hidden="true" class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#e9eee0] text-xs font-bold text-[#516544]">{{ initials(post.display_name) }}</span>
               <div class="min-w-0"><h3 class="break-words text-sm font-semibold">{{ post.display_name }}</h3><time :datetime="post.created_at" class="mt-0.5 block text-xs text-[#6c7765]">{{ postDate(post.created_at) }} · PHT</time></div>
+              <label v-if="photoSettings.authorized" class="ml-auto flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center px-1">
+                <span class="sr-only">Select photo by {{ post.display_name }}</span>
+                <input v-model="photoSettings.selected" type="checkbox" :value="post.id" :disabled="photoSettings.loading || photoSettings.saving" class="h-5 w-5 accent-[#16563c]" />
+              </label>
             </div>
             <button type="button" class="group relative block w-full overflow-hidden bg-[#e5eadf]" :class="layout === 'feed' ? 'aspect-[4/3]' : 'aspect-square'" :aria-label="`Open photo shared by ${post.display_name}`" @click="openPhoto(post)">
               <img :src="post.photo_url" :alt="post.caption || `RCA General Assembly moment shared by ${post.display_name}`" loading="lazy" width="600" height="600" class="h-full w-full transition-transform duration-300 group-hover:scale-[1.035] motion-reduce:transition-none" :class="layout === 'feed' ? 'object-contain' : 'object-cover'" />
               <span aria-hidden="true" class="absolute bottom-2.5 right-2.5 grid h-8 w-8 place-items-center rounded-full border border-white/50 bg-[#102a2680] text-white"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg></span>
             </button>
             <div class="p-3 sm:p-4" :class="layout === 'feed' ? 'sm:!px-5' : ''">
+              <div v-if="photoSettings.authorized" class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span class="rounded-full bg-[#edf2e7] px-2 py-1 text-xs font-semibold text-[#53634e]">{{ post.is_public ? 'Public' : post.moderation_status === 'pending' ? 'Pending approval' : 'Hidden' }}</span>
+                <label class="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
+                  Public view
+                  <input type="checkbox" role="switch" :checked="post.is_public" :disabled="photoSettings.loading || photoSettings.saving" :aria-label="`Public view for photo by ${post.display_name}`" class="h-5 w-5 accent-[#16563c]" @change="photoSettings.setPublicView(post, $event)" />
+                </label>
+              </div>
               <p v-if="post.caption" class="whitespace-pre-wrap break-words text-base leading-relaxed text-[#4d5e50]">{{ post.caption }}</p>
               <div class="mt-2 flex flex-wrap gap-x-2 gap-y-1"><button v-for="tag in post.hashtags" :key="tag" type="button" class="max-w-full break-words text-left text-xs font-medium text-[#50774a] hover:underline" @click="filterByTag(tag)">#{{ tag }}</button></div>
               <button type="button" class="mt-3.5 flex w-full items-center justify-between border-t border-[#edf0e9] pt-3 text-xs text-[#6b7a63]" @click="openPhoto(post)">View moment <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m4 19 6-5 4 3 3-6 4 5"/></svg></button>
             </div>
           </article>
         </div>
-        <div v-else-if="!galleryError" class="rounded-xl border border-dashed border-[#cbd8c5] bg-[radial-gradient(ellipse_at_50%_0%,#e6eddf60,transparent_75%)] px-5 py-11 text-center sm:px-8 sm:py-[70px]">
+        <div v-else-if="!visibleError" class="rounded-xl border border-dashed border-[#cbd8c5] bg-[radial-gradient(ellipse_at_50%_0%,#e6eddf60,transparent_75%)] px-5 py-11 text-center sm:px-8 sm:py-[70px]">
           <span aria-hidden="true" class="mx-auto mb-6 grid h-[72px] w-[72px] -rotate-6 place-items-center rounded-3xl border border-[#d3ddc8] bg-[#eaf0e1] font-serif text-[43px] text-[#799366]">#</span>
           <p class="text-xs font-bold tracking-[0.12em] text-[#6a7a62]">{{ activeTag || search ? 'KEEP EXPLORING' : 'EVERY MEMORY STARTS SOMEWHERE' }}</p>
           <h3 class="my-3 font-serif text-3xl font-normal leading-tight sm:text-[34px]">{{ activeTag || search ? 'No moments found.' : 'Be the first on the wall.' }}</h3>
@@ -252,7 +432,12 @@ onBeforeUnmount(() => {
           <button type="button" class="mt-6 inline-flex min-h-[46px] items-center justify-center rounded-lg border border-[#16563c] bg-[#16563c] px-5 py-3 text-sm font-semibold text-white hover:bg-[#0b3d28]" @click="activeTag || search ? clearFilters() : focusComposer()">{{ activeTag || search ? 'Clear filters' : 'Share your first moment' }}</button>
           <span class="mt-8 block font-serif text-base italic text-[#78856c]">Together, we make the memories.</span>
         </div>
-        <button v-if="hasMore" type="button" class="mx-auto mt-8 block rounded-md border border-[#b7c7ae] bg-white px-8 py-3 text-sm text-[#16563c] hover:bg-[#edf2e7]" :disabled="loading" @click="loadGallery(false)">{{ loading ? 'Loading moments…' : 'More moments' }}</button>
+        <button v-if="hasMore && !photoSettings.authorized" type="button" class="mx-auto mt-8 block rounded-md border border-[#b7c7ae] bg-white px-8 py-3 text-sm text-[#16563c] hover:bg-[#edf2e7]" :disabled="visibleLoading" @click="loadGallery(false)">{{ visibleLoading ? 'Loading moments…' : 'More moments' }}</button>
+        <div v-if="photoSettings.authorized" class="mt-6 flex items-center justify-center gap-4">
+          <button type="button" class="min-h-[44px] rounded-lg border border-[#b7c9ac] px-4 text-sm" :disabled="photoSettings.loading || photoSettings.saving || photoSettings.page <= 1" @click="photoSettings.loadReview(photoSettings.page - 1)">Previous</button>
+          <span class="text-sm">Page {{ photoSettings.page }}</span>
+          <button type="button" class="min-h-[44px] rounded-lg border border-[#b7c9ac] px-4 text-sm" :disabled="photoSettings.loading || photoSettings.saving || !photoSettings.hasMore" @click="photoSettings.loadReview(photoSettings.page + 1)">Next</button>
+        </div>
       </section>
 
       <aside class="lg:sticky lg:top-6">
@@ -286,8 +471,8 @@ onBeforeUnmount(() => {
             </fieldset>
             <p v-if="entryError" class="mt-4 rounded-md border border-[#eacabd] bg-[#fff2ed] p-3 text-sm leading-relaxed text-[#954433]" role="alert">{{ entryError }}</p>
             <p v-if="entrySuccess" class="mt-4 rounded-md border border-[#c4d9b7] bg-[#edf6e7] p-3 text-sm leading-relaxed text-[#286041]" role="status">{{ entrySuccess }}</p>
-            <button type="submit" class="mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-3 text-sm font-semibold text-white enabled:hover:bg-[#0b3d28]" :disabled="!canSubmit" :aria-busy="uploading"><span aria-hidden="true" class="text-xl font-normal leading-none">＋</span>{{ uploading ? 'Sharing your moment…' : 'Post to the memory wall' }}</button>
-            <p class="mt-3 text-center text-xs leading-relaxed text-[#68765e]">Your name, photo, caption and hashtags will be public. Share photos you have permission to post.</p>
+            <button type="submit" class="mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-3 text-sm font-semibold text-white enabled:hover:bg-[#0b3d28]" :disabled="!canSubmit" :aria-busy="uploading"><span aria-hidden="true" class="text-xl font-normal leading-none">＋</span>{{ uploading ? 'Submitting your moment…' : 'Submit' }}</button>
+            <p class="mt-3 text-center text-sm leading-relaxed text-[#68765e]">Every photo is reviewed by a Super Admin before it becomes public.</p>
           </form>
         </section>
         <div class="mx-auto my-6 w-full max-w-[580px] px-1.5"><strong class="text-sm font-medium text-[#63765a]">A shared space. A shared spirit.</strong><p class="mt-1 text-xs leading-relaxed text-[#6e7a64]">Celebrate connections. Keep it kind. Make room for everyone's story.</p></div>
@@ -295,7 +480,7 @@ onBeforeUnmount(() => {
     </div>
 
     <footer class="mx-auto flex px-1 flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] pb-8 pt-7 text-xs text-[#6e7a64]">
-      <span class="tracking-wide text-[#677d5c]"><strong class="font-bold">ONE LA SALLE.</strong> MANY STORIES.</span><p class="order-3 w-full lg:order-none lg:w-auto text-center">RCA General Assembly 2026 · La Salle University, Ozamiz</p><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a>
+      <span class="tracking-wide text-[#677d5c]"><strong class="font-bold">ONE LA SALLE.</strong> MANY STORIES.</span><p class="order-3 w-full lg:order-none lg:w-auto text-center">RCA General Assembly 2026 · La Salle University Ozamiz, Inc.</p><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a>
     </footer>
 
     <dialog ref="photoDialog" class="fixed inset-0 m-auto max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[960px] overflow-auto rounded-xl border border-[#b8c6aa] bg-[#f7f8f2] p-0 text-[#153c2c] backdrop:bg-[#03180fe6]" aria-labelledby="rca-lightbox-name" @click.self="closePhoto" @close="selectedPost = null">

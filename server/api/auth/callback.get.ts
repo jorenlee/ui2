@@ -75,8 +75,9 @@ export default defineEventHandler(async (event) => {
       secret
     )
 
-    // Always redirect to /dashboard on successful login
-    return sendRedirect(event, `/dashboard?token=${jwt}`, 302)
+    // Gallery sign-ins return to the gallery; retain the usual dashboard destination otherwise.
+    const destination = returnPath === '/rca' ? '/rca' : '/dashboard'
+    return sendRedirect(event, `${destination}?token=${jwt}`, 302)
   } catch (err) {
     console.error('OAuth callback error:', err)
     return sendRedirect(event, '/?error=oauth_failed', 302)
