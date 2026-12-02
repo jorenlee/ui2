@@ -119,23 +119,23 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="min-h-screen bg-[#f7f8f2] font-sans text-base leading-relaxed text-[#153c2c] [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_:focus-visible]:outline px-10 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-[#b28a3e] [&_button:disabled]:cursor-default [&_button:disabled]:opacity-50">
-    <header class="px-4 flex flex-wrap items-center justify-between gap-3 sm:py-6">
+  <main class="min-h-screen bg-[#ffffff] font-sans text-base leading-relaxed text-[#153c2c] [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_:focus-visible]:outline lg:px-10 px-2 [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-[#b28a3e] [&_button:disabled]:cursor-default [&_button:disabled]:opacity-50">
+    <header class="flex items-center justify-between gap-3 py-3">
       <NuxtLink to="/" class="text-xs font-bold tracking-wide sm:text-sm" aria-label="La Salle University home">
-       <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/20th%20Anniversary%20Emerald%20Logos-20260618T012425Z-3-001/20th%20Anniversary%20Emerald%20Logos/Emerald%20&%20Theme%20with%20Corp%20Logo%20Green.png" class="w-20">
+       <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/20th%20Anniversary%20Emerald%20Logos-20260618T012425Z-3-001/20th%20Anniversary%20Emerald%20Logos/Emerald%20&%20Theme%20with%20Corp%20Logo%20Green.png" class="w-24">
       </NuxtLink>
       <nav aria-label="RCA navigation" class="flex items-center gap-7 text-sm">
         <a href="#memory-wall" class="hidden hover:underline md:block">The memory wall</a>
         <button type="button" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0b3d28] sm:px-5 sm:py-3" @click="focusComposer">
-          <span aria-hidden="true" class="text-xl font-normal leading-none">＋</span> Share a moment
+          <span aria-hidden="true" class="text-xl font-normal leading-none">＋</span> Share <span class="lg:flex hidden">a moment</span>
         </button>
       </nav>
     </header>
 
     <section aria-labelledby="event-title" class="px-5 relative overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_16%_8%,#4f834d70,transparent_40%),radial-gradient(ellipse_at_65%_120%,#59855390,transparent_55%),linear-gradient(125deg,#194329,#062418_65%,#163d25)] pb-5 pt-6 text-[#f5f4e7] sm:pb-6 sm:pt-8">
-      <div class="flex items-start justify-between gap-3 text-sm font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
-        <p>AY 2026–2027<small class="mt-1 block max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
-        <p class="text-right">DECEMBER 2–5, 2026<small class="ml-auto mt-1 block max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
+      <div class="lg:flex items-start justify-between gap-3 text-sm font-semibold tracking-wide sm:gap-5 sm:tracking-widest">
+        <p>AY 2026–2027<small class="mt-1 block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">QUALITY MANAGEMENT &amp; AUDIT SERVICES</small></p>
+        <p class="lg:text-right lg:pt-0 pt-10">DECEMBER 2–5, 2026<small class="lg:ml-auto mt-1 block lg:max-w-[135px] text-xs leading-relaxed tracking-wide text-[#d2dec7] sm:max-w-none">LA SALLE UNIVERSITY, OZAMIZ</small></p>
       </div>
       <div class="pb-8 pt-10 text-center sm:pt-12">
         <p class="text-xs tracking-[0.075em] sm:text-sm sm:tracking-[0.19em]">RISK, COMPLIANCE &amp; AUDIT COMMISSION</p>
@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <footer class="mx-auto flex w-[90%] max-w-[1460px] flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] pb-8 pt-7 text-xs text-[#6e7a64] sm:w-[92%]">
+    <footer class="mx-auto flex px-2 flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] pb-8 pt-7 text-xs text-[#6e7a64]">
       <span class="tracking-wide text-[#677d5c]"><strong class="font-bold">ONE LA SALLE.</strong> MANY STORIES.</span><p class="order-3 w-full lg:order-none lg:w-auto">RCA General Assembly 2026 · La Salle University, Ozamiz</p><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a>
     </footer>
 
