@@ -479,11 +479,15 @@ onBeforeUnmount(() => {
             </fieldset>
             <p v-if="entryError" class="mt-4 rounded-md border border-[#eacabd] bg-[#fff2ed] p-3 text-sm leading-relaxed text-[#954433]" role="alert">{{ entryError }}</p>
             <p v-if="entrySuccess" class="mt-4 rounded-md border border-[#c4d9b7] bg-[#edf6e7] p-3 text-sm leading-relaxed text-[#286041]" role="status">{{ entrySuccess }}</p>
-            <button type="submit" class="mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-3 text-sm font-semibold text-white enabled:hover:bg-[#0b3d28]" :disabled="!canSubmit" :aria-busy="uploading"><span aria-hidden="true" class="text-xl font-normal leading-none">＋</span>{{ uploading ? 'Submitting your moment…' : 'Submit' }}</button>
-            <p class="mt-3 text-center text-sm leading-relaxed text-[#68765e]">Every photo is reviewed by a Super Admin before it becomes public.</p>
+            <button type="submit" class="mt-6 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-3 text-sm font-semibold text-white enabled:hover:bg-[#0b3d28]" :disabled="!canSubmit" :aria-busy="uploading"><span aria-hidden="true" class="text-xl font-normal leading-none">
+
+<i class="fa fa-paper-plane"></i>
+
+            </span>{{ uploading ? 'Submitting your moment…' : 'Submit' }}</button>
+            <p class="mt-3 text-center text-sm leading-relaxed text-[#68765e]">Every photo is reviewed by the admin.</p>
           </form>
         </section>
-        <div class="mx-auto my-6 w-full max-w-[580px] px-1.5"><strong class="text-sm font-medium text-[#63765a]">A shared space. A shared spirit.</strong><p class="mt-1 text-xs leading-relaxed text-[#6e7a64]">Celebrate connections. Keep it kind. Make room for everyone's story.</p></div>
+        <div class="mx-auto my-6 w-full max-w-[580px] px-1.5"><strong class="text-sm font-medium text-[#63765a]">A shared space. A shared spirit.</strong><p class="lg:whitespace-nowrap tracking-tighter mt-1 text-xs leading-relaxed text-[#6e7a64]">Celebrate connections. Keep it kind. Make room for everyone's story.</p></div>
       </aside>
     </div>
 
