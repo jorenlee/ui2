@@ -63,7 +63,7 @@ useHead({
             <p class="text-sm font-semibold uppercase tracking-[0.14em] text-emerald-100">RCA General Assembly</p>
             <h2 id="rca-banner-title" class="mt-3 text-xs font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
               Shared moments.<br />
-              <span class="font-serif font-normal italic text-[#e7d9aa]">Lasting connections.</span>
+              <span class="font-serif font-normal  text-[#e7d9aa]">Lasting connections.</span>
             </h2>
             <p class="mt-4 max-w-xl lg:text-base text-xs leading-relaxed text-emerald-50/90">
               One Lasallian community, seen through your lens. Explore the assembly gallery and add your favorite memories.

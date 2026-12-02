@@ -59,6 +59,74 @@ test('guests do not request private photos and rejected permissions clear the qu
   } finally { subject.dispose(); }
 });
 
+test('delete waits for confirmation, cancel sends nothing, and bulk confirmation uses the captured IDs', async () => {
+  let deleted = false;
+  const subject = panel(async (_url, options) => {
+    if (options.method === 'POST') { deleted = true; return Response.json({ updated: 2, action: 'delete' }); }
+    return Response.json(deleted ? { posts: [], count: 0, has_more: false } : queue);
+  });
+  try {
+    await subject.state.loadReview();
+    subject.state.requestDelete(['one']);
+    assert.deepEqual(subject.state.deleteIds.value, ['one']);
+    assert.equal(subject.calls.filter(call => call.options.method === 'POST').length, 0);
+    subject.state.cancelDelete();
+    assert.deepEqual(subject.state.deleteIds.value, []);
+    assert.equal(subject.calls.length, 1);
+    await subject.state.confirmDelete();
+    await subject.state.review('delete', ['one']);
+    assert.equal(subject.calls.length, 1);
+    subject.state.selected.value = ['one', 'two'];
+    subject.state.requestDelete();
+    subject.state.selected.value = ['two'];
+    await subject.state.confirmDelete();
+    const updates = subject.calls.filter(call => call.options.method === 'POST');
+    assert.equal(updates.length, 1);
+    assert.deepEqual(JSON.parse(updates[0].options.body), { action: 'delete', ids: ['one', 'two'] });
+    assert.deepEqual(subject.state.deleteIds.value, []);
+    assert.deepEqual(subject.state.posts.value, []);
+    assert.deepEqual(subject.state.selected.value, []);
+    assert.equal(subject.state.success.value, '2 moments deleted.');
+    assert.deepEqual(subject.events, [['changed']]);
+  } finally { subject.dispose(); }
+});
+
+test('failed deletion keeps confirmation and its IDs for retry', async () => {
+  const subject = panel(async (_url, options) => options.method === 'POST'
+    ? Response.json({ error: 'Delete failed' }, { status: 503 }) : Response.json(queue));
+  try {
+    await subject.state.loadReview();
+    subject.state.requestDelete(['one']);
+    await subject.state.confirmDelete();
+    assert.deepEqual(subject.state.deleteIds.value, ['one']);
+    assert.equal(subject.state.deleteError.value, 'Delete failed');
+    assert.equal(subject.state.saving.value, false);
+    assert.equal(subject.state.success.value, '');
+    assert.deepEqual(subject.state.posts.value.map(post => post.id), ['one', 'two']);
+    assert.equal(subject.events.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('guests cannot request deletion and logout clears a pending confirmation', async () => {
+  const subject = panel(async () => Response.json(queue));
+  try {
+    subject.state.requestDelete(['one']);
+    await subject.state.confirmDelete();
+    assert.deepEqual(subject.state.deleteIds.value, []);
+    assert.equal(subject.calls.length, 0);
+    subject.beginAuth();
+    subject.token.value = 'signed-in-token';
+    await new Promise(setImmediate);
+    subject.state.requestDelete(['one']);
+    assert.deepEqual(subject.state.deleteIds.value, ['one']);
+    subject.token.value = null;
+    await Vue.nextTick();
+    assert.deepEqual(subject.state.deleteIds.value, []);
+    await subject.state.confirmDelete();
+    assert.equal(subject.calls.filter(call => call.options.method === 'POST').length, 0);
+  } finally { subject.dispose(); }
+});
+
 test('select all shown approves only displayed IDs and refreshes public and private views', async () => {
   const subject = panel(async (_url, options) => options.method === 'POST'
     ? Response.json({ updated: 2, action: 'approve' }) : Response.json(queue));
@@ -212,7 +280,7 @@ function mountGallery(allowReview) {
       ? Response.json(allowReview ? queue : { detail: 'Forbidden' }, { status: allowReview ? 200 : 403 })
       : Response.json({ posts: [photos[1]], hashtags: [], total_posts: 1, count: 1, has_more: false }),
   );
-  const node = (type, text = '') => ({ type, text, attrs: {}, children: [], parent: null, close() {}, showModal() {} });
+  const node = (type, text = '') => ({ type, text, attrs: {}, children: [], parent: null, close() {}, showModal() {}, focus() {} });
   const remove = child => {
     if (!child.parent) return;
     child.parent.children.splice(child.parent.children.indexOf(child), 1); child.parent = null;
@@ -268,5 +336,28 @@ test('signed-in users without Super Admin access see their profile and public ph
     assert.ok(subject.nodes().some(node => node.type === 'summary' && subject.text(node).includes('admin@lsu.edu.ph')));
     assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox' && node.attrs.id !== 'rca-privacy-consent').length, 0);
     assert.equal(subject.nodes().filter(node => 'data-gallery-post' in node.attrs).length, 1);
+  } finally { subject.app.unmount(); }
+});
+
+test('Super Admin card delete opens a v-if confirmation modal and Cancel removes it', async () => {
+  const subject = mountGallery(true);
+  try {
+    await new Promise(setImmediate);
+    assert.equal(subject.nodes().some(node => node.attrs.role === 'alertdialog'), false);
+    const deleteButton = subject.nodes().find(node => node.type === 'button' && node.attrs['aria-label'] === 'Delete moment by Ana');
+    assert.ok(deleteButton);
+    deleteButton.attrs.onClick();
+    await Vue.nextTick();
+    const modal = subject.nodes().find(node => node.attrs.role === 'alertdialog');
+    assert.ok(modal);
+    assert.equal(modal.attrs['aria-modal'], 'true');
+    const cancel = subject.nodes(modal).find(node => node.type === 'button' && subject.text(node) === 'Cancel');
+    cancel.attrs.onClick();
+    await Vue.nextTick();
+    assert.equal(subject.nodes().some(node => node.attrs.role === 'alertdialog'), false);
+    subject.auth.logout();
+    await Vue.nextTick();
+    assert.equal(subject.nodes().some(node => node.type === 'button' && subject.text(node) === 'Delete selected'), false);
+    assert.equal(subject.nodes().some(node => node.attrs['aria-label']?.startsWith('Delete moment by ')), false);
   } finally { subject.app.unmount(); }
 });
