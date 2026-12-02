@@ -16,13 +16,14 @@ const posts = ref([]), hashtags = ref([]), totalPosts = ref(0), matchCount = ref
 const activeTag = ref(''), search = ref(''), layout = ref('grid');
 const page = ref(0), hasMore = ref(false), loading = ref(true), galleryError = ref('');
 const displayName = ref(''), caption = ref(''), hashtagInput = ref('#RCA2026');
+const privacyConsent = ref(true);
 const photo = ref(null), previewUrl = ref(''), photoInput = ref(null), nameInput = ref(null);
 const uploading = ref(false), entryError = ref(''), entrySuccess = ref('');
 const photoDialog = ref(null), selectedPost = ref(null);
 const suggestedTags = ['RCA2026', 'RCAGeneralAssembly', 'LaSalleOzamiz', 'OneLaSalle'];
 const parsedTags = computed(() => [...new Set(hashtagInput.value.trim().split(/[\s,]+/).filter(Boolean).map(tag => tag.replace(/^#+/, '').toLowerCase()))]);
 const validTags = computed(() => parsedTags.value.length > 0 && parsedTags.value.length <= 8 && hashtagInput.value.length <= 512 && parsedTags.value.every(tag => /^[\p{L}\p{N}_]{1,40}$/u.test(tag)));
-const canSubmit = computed(() => !!photo.value && !!displayName.value.trim() && validTags.value && !uploading.value);
+const canSubmit = computed(() => !!photo.value && !!displayName.value.trim() && validTags.value && privacyConsent.value && !uploading.value);
 let generation = 0, searchTimer, disposed = false, pendingRequestId = '';
 const controllers = new Set();
 
@@ -309,7 +310,7 @@ onBeforeUnmount(() => {
             <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-left text-sm font-semibold hover:bg-[#edf2e7]" @click="auth.logout({ redirect: false })">Sign out</button>
           </div>
         </details>
-        <a v-else href="/api/auth/google?return_to=/rca" class="text-sm hover:underline">Admin login</a>
+        
         <a href="#memory-wall" class="hidden hover:underline md:block">The memory wall</a>
         <button type="button" class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#16563c] bg-[#16563c] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0b3d28] sm:px-5 sm:py-3" @click="focusComposer">
           <span aria-hidden="true" class="text-xl font-normal leading-none">＋</span> Share <span class="lg:flex hidden">a moment</span>
@@ -468,6 +469,13 @@ onBeforeUnmount(() => {
               <textarea id="rca-hashtags" v-model="hashtagInput" class="block max-h-[350px] min-h-[72px] w-full min-w-0 resize-y rounded-md border border-[#dbe2d5] bg-white px-3 py-2.5 text-base leading-relaxed text-[#4b7743] placeholder:text-sm placeholder:text-[#7b8476] aria-[invalid=true]:border-red-500" rows="2" maxlength="512" placeholder="#RCA2026 #OneLaSalle" required aria-describedby="rca-hashtag-help" :aria-invalid="hashtagInput.length > 0 && !validTags" @input="changedDraft"></textarea>
               <p id="rca-hashtag-help" class="mt-2 text-xs leading-relaxed text-[#6c795f]">Separate with spaces. Up to 8 tags; letters, numbers and underscores only.</p>
               <div aria-label="Suggested hashtags" class="mt-2.5 flex flex-wrap gap-1.5"><button v-for="tag in suggestedTags" :key="tag" type="button" class="rounded bg-[#f0f4e9] px-2 py-1 text-xs text-[#526a40] hover:bg-[#e0eacf]" :disabled="parsedTags.includes(tag.toLowerCase()) || parsedTags.length >= 8" @click="addHashtag(tag)">#{{ tag }}</button></div>
+              <div class="mt-5 flex items-start gap-2.5">
+                <input id="rca-privacy-consent" v-model="privacyConsent" type="checkbox" required class="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-[#16563c]" @change="changedDraft" />
+                <div class="text-xs leading-relaxed text-[#68765e]">
+                  <label for="rca-privacy-consent" class="cursor-pointer"><span class="font-semibold text-[#153c2c]">Data Privacy Consent</span> — I consent to La Salle University collecting and using my name, photo, caption and hashtags for the RCA Memory Wall, including public display after approval.</label> 
+                  <p><NuxtLink to="/data-privacy" target="_blank" rel="noopener noreferrer" class="font-medium text-[#16563c] underline hover:no-underline">Read the Data Privacy Notice<span class="sr-only"> (opens in a new tab)</span></NuxtLink></p>
+                </div>
+              </div>
             </fieldset>
             <p v-if="entryError" class="mt-4 rounded-md border border-[#eacabd] bg-[#fff2ed] p-3 text-sm leading-relaxed text-[#954433]" role="alert">{{ entryError }}</p>
             <p v-if="entrySuccess" class="mt-4 rounded-md border border-[#c4d9b7] bg-[#edf6e7] p-3 text-sm leading-relaxed text-[#286041]" role="status">{{ entrySuccess }}</p>
@@ -479,16 +487,23 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <footer class="mx-auto flex px-1 flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] pb-8 pt-7 text-xs text-[#6e7a64]">
+    <footer class="mx-auto flex px-1 flex-wrap items-center justify-between gap-5 border-t border-[#dce2d8] py-5 text-xs text-[#6e7a64]">
       <span class="tracking-wide text-[#677d5c]"><strong class="font-bold">ONE LA SALLE.</strong> MANY STORIES.</span><p class="order-3 w-full lg:order-none lg:w-auto text-center">RCA General Assembly 2026 · La Salle University Ozamiz, Inc.</p><a href="/npcc" class="font-bold hover:underline">Powered By NPCC</a>
+
+      
     </footer>
 
-    <dialog ref="photoDialog" class="fixed inset-0 m-auto max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[960px] overflow-auto rounded-xl border border-[#b8c6aa] bg-[#f7f8f2] p-0 text-[#153c2c] backdrop:bg-[#03180fe6]" aria-labelledby="rca-lightbox-name" @click.self="closePhoto" @close="selectedPost = null">
+    <dialog ref="photoDialog" class="fixed inset-0 m-auto w-[calc(100vw-32px)] max-w-[960px] overflow-auto rounded-xl border border-[#b8c6aa] bg-[#f7f8f2] p-0 text-[#153c2c] backdrop:bg-[#03180fe6]" aria-labelledby="rca-lightbox-name" @click.self="closePhoto" @close="selectedPost = null">
       <div v-if="selectedPost" class="relative">
         <button type="button" class="absolute right-3 top-3 z-10 h-11 w-11 rounded-full border border-white/40 bg-[#10251dcc] text-[28px] leading-none text-white" aria-label="Close photo" @click="closePhoto">×</button>
         <img :src="selectedPost.photo_url" :alt="selectedPost.caption || `Photo by ${selectedPost.display_name}`" class="block max-h-[70dvh] w-full bg-[#0b2117] object-contain" />
         <div class="p-6"><h2 id="rca-lightbox-name" class="text-lg font-semibold">{{ selectedPost.display_name }}</h2><time :datetime="selectedPost.created_at" class="text-xs text-[#69766c]">{{ postDate(selectedPost.created_at) }} · PHT</time><p class="mt-3.5 whitespace-pre-wrap break-words">{{ selectedPost.caption }}</p><div class="mt-2 flex flex-wrap gap-x-2 gap-y-1"><button v-for="tag in selectedPost.hashtags" :key="tag" type="button" class="max-w-full break-words text-left text-sm font-medium text-[#50774a] hover:underline" @click="filterByTag(tag); closePhoto()">#{{ tag }}</button></div></div>
       </div>
     </dialog>
+
+    <p class="w-full block text-center"><a href="/api/auth/google?return_to=/rca" class="text-sm hover:underline py-2">
+
+      <i class="fa fa-lock"></i>
+    </a></p>
   </main>
 </template>

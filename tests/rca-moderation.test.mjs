@@ -250,12 +250,12 @@ test('signed-in Super Admin sees profile, main-card checkboxes and bulk actions 
     assert.ok(subject.nodes().some(node => node.type === 'summary' && subject.text(node).includes('Gallery Admin')));
     const cards = subject.nodes().filter(node => 'data-gallery-post' in node.attrs);
     assert.equal(cards.length, 2);
-    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox').length, 5);
+    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox' && node.attrs.id !== 'rca-privacy-consent').length, 5);
     assert.ok(subject.nodes().some(node => node.type === 'button' && subject.text(node).includes('Make selected public')));
     assert.ok(subject.nodes().some(node => node.type === 'button' && subject.text(node).includes('Hide selected')));
     subject.auth.logout();
     await Vue.nextTick();
-    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox').length, 0);
+    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox' && node.attrs.id !== 'rca-privacy-consent').length, 0);
     assert.equal(subject.nodes().filter(node => 'data-gallery-post' in node.attrs).length, 1);
     assert.ok(subject.nodes().some(node => node.type === 'a' && node.attrs.href === '/api/auth/google?return_to=/rca'));
   } finally { subject.app.unmount(); }
@@ -266,7 +266,7 @@ test('signed-in users without Super Admin access see their profile and public ph
   try {
     await new Promise(setImmediate);
     assert.ok(subject.nodes().some(node => node.type === 'summary' && subject.text(node).includes('admin@lsu.edu.ph')));
-    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox').length, 0);
+    assert.equal(subject.nodes().filter(node => node.type === 'input' && node.attrs.type === 'checkbox' && node.attrs.id !== 'rca-privacy-consent').length, 0);
     assert.equal(subject.nodes().filter(node => 'data-gallery-post' in node.attrs).length, 1);
   } finally { subject.app.unmount(); }
 });

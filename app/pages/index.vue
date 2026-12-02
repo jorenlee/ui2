@@ -45,36 +45,40 @@ useHead({
 <template>
   <div class="font-montserrat bg-slate-50 text-slate-800 antialiased">
     <section id="hero" class="relative bg-white">
-      <div class="rca-hero flex flex-col">
+      <div class="flex flex-col">
       <Header/>
-      <section id="rca-banner" aria-labelledby="rca-banner-title" class="relative isolate flex flex-1 flex-col overflow-hidden bg-[#082e21] text-white">
-        <div aria-hidden="true" class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,#36734c80,transparent_60%),linear-gradient(115deg,transparent_50%,#b9a36312)]"></div>
+      <section id="rca-banner" aria-labelledby="rca-banner-title" class="border-b-4 border-[#c9b878] via-[#f3e9ca] to-emerald-700  relative isolate flex items-center overflow-hidden bg-[#082e21] text-white">
+        <div class="w-full">
+          <div aria-hidden="true" class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,#36734c80,transparent_60%),linear-gradient(115deg,transparent_50%,#b9a36312)]"></div>
         <div aria-hidden="true" class="pointer-events-none absolute -right-24 -top-40 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/20"></div>
         <div aria-hidden="true" class="pointer-events-none absolute -bottom-64 right-12 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/10"></div>
-        <div class="relative mx-auto grid w-full max-w-7xl flex-1 content-center gap-8 px-5 py-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-12">
+        <div class="relative mx-auto w-full max-w-7xl flex content-center px-5 py-8 sm:px-8 lg:gap-12 gap-3">
           <div>
             <p class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm font-semibold tracking-wide text-[#e7d9aa]">
+              
+               <span>December 2&ndash;5, 2026</span>
               <span class="rounded-full border border-[#c9b878]/40 px-3 py-1">#RCA2026</span>
-              <span>December 2&ndash;5, 2026</span>
+             
             </p>
             <p class="text-sm font-semibold uppercase tracking-[0.14em] text-emerald-100">RCA General Assembly</p>
-            <h2 id="rca-banner-title" class="mt-3 text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
+            <h2 id="rca-banner-title" class="mt-3 text-xs font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
               Shared moments.<br />
               <span class="font-serif font-normal italic text-[#e7d9aa]">Lasting connections.</span>
             </h2>
-            <p class="mt-4 max-w-xl text-base leading-relaxed text-emerald-50/90">
+            <p class="mt-4 max-w-xl lg:text-base text-xs leading-relaxed text-emerald-50/90">
               One Lasallian community, seen through your lens. Explore the assembly gallery and add your favorite memories.
             </p>
-            <div class="relative mt-6 flex flex-col items-start">
-              <p class="text-xl font-bold leading-snug">Be part of the memory wall.</p>
-              <NuxtLink to="/rca" class="mt-5 inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full bg-[#e7d9aa] px-6 py-3 text-base font-bold text-[#082e21] shadow-lg transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7d9aa] sm:w-auto">
+            <div class="relative lg:mt-6 flex flex-col items-start">
+             
+
+              <NuxtLink to="/rca" class="mt-5 inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full bg-[#e7d9aa] px-6 py-3 lg:text-base text-xs font-bold text-[#082e21] shadow-lg transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7d9aa] sm:w-auto ">
                 <svg aria-hidden="true" class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M14.5 4h-5L7.5 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.5l-2-3Z" />
                   <circle cx="12" cy="13" r="4" />
                 </svg>
                 Explore &amp; share moments
               </NuxtLink>
-              <p class="mt-3 text-sm text-emerald-100">La Salle University, Ozamiz</p>
+              <p class="lg:text-xl text-xs font-bold leading-snug lg:mt-10 mt-3 lg:text-left text-center w-full">Be part of the memory wall.</p>
             </div>
           </div>
           <figure class="mx-auto w-44 max-w-full sm:w-52 lg:w-56 xl:w-60">
@@ -88,7 +92,7 @@ useHead({
             />
           </figure>
         </div>
-        <section v-if="rcaPhotos.length" aria-label="Photos from the RCA memory wall" class="rca-gallery relative w-full pb-6 sm:pb-8" :class="{ 'rca-gallery-paused': galleryPaused }">
+        <!-- <section v-if="rcaPhotos.length" aria-label="Photos from the RCA memory wall" class="rca-gallery relative w-full pb-6 sm:pb-8 hidden" :class="{ 'rca-gallery-paused': galleryPaused }">
           <div class="mx-auto mb-4 flex max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
             <p class="text-sm font-semibold tracking-wide text-[#e7d9aa]">From our community, with memories.</p>
             <button type="button" class="rca-gallery-toggle inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-white/30 px-4 text-sm text-emerald-50 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7d9aa]" :aria-pressed="galleryPaused" @click="galleryPaused = !galleryPaused">
@@ -111,8 +115,10 @@ useHead({
               </div>
             </div>
           </div>
-        </section>
-        <div aria-hidden="true" class="relative h-1 shrink-0 bg-gradient-to-r from-[#c9b878] via-[#f3e9ca] to-emerald-700"></div>
+        </section> -->
+       
+        </div>
+        
       </section>
       </div>
       <!-- <div class="relative w-full overflow-hidden bg-white">
@@ -237,10 +243,7 @@ useHead({
 </template>
 
 <style scoped>
-.rca-hero {
-  min-height: 100vh;
-  min-height: 100svh;
-}
+
 
 .rca-gallery-track {
   display: flex;
