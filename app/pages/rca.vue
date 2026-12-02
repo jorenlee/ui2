@@ -307,7 +307,10 @@ onBeforeUnmount(() => {
           <div class="absolute right-0 top-full z-20 mt-2 min-w-[220px] rounded-lg border border-[#dce2d8] bg-white p-3 shadow-lg">
             <p class="break-words text-sm font-semibold uppercase">{{ sessionUser.name || 'Signed in' }}</p>
             <p class="mt-1 break-words text-sm text-[#69766c]">{{ sessionUser.email }}</p>
-            <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-left text-sm font-semibold hover:bg-[#edf2e7]" @click="auth.logout({ redirect: false })">Sign out</button>
+            <button type="button" class="mt-3 min-h-[44px] w-full rounded-lg border border-[#b7c9ac] px-3 text-sm font-semibold hover:bg-[#edf2e7] uppercase text-center" @click="auth.logout({ redirect: false })">
+
+              <i class="fa fa-sign-out text-red-700"></i>
+            </button>
           </div>
         </details>
         
