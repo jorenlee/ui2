@@ -52,8 +52,8 @@ useHead({
           <div aria-hidden="true" class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,#36734c80,transparent_60%),linear-gradient(115deg,transparent_50%,#b9a36312)]"></div>
         <div aria-hidden="true" class="pointer-events-none absolute -right-24 -top-40 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/20"></div>
         <div aria-hidden="true" class="pointer-events-none absolute -bottom-64 right-12 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/10"></div>
-        <div class="relative mx-auto w-full max-w-7xl flex content-center px-5 py-8 sm:px-8 lg:gap-12 gap-3">
-          <div>
+        <div class="relative mx-auto w-full max-w-7xl flex content-center px-5 py-8 lg:gap-12 gap-3">
+          <div class="lg:pr-44">
             <p class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm font-semibold tracking-wide text-[#e7d9aa]">
               
                <span>December 2&ndash;5, 2026</span>
@@ -83,7 +83,7 @@ useHead({
           </div>
           <figure class="mx-auto w-44 max-w-full sm:w-52 lg:w-56 xl:w-60">
             <img
-              src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/DLSU2026.jpg"
+              src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/DLSP.png"
               alt="School logos of the De La Salle Philippines Lasallian community"
               width="360"
               height="720"
