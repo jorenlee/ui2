@@ -222,3 +222,268 @@ test('card thumbnails select the opening image and lightbox navigation wraps; ol
     assert.equal(subject.state.selectedPhotoIndex.value, 0);
   } finally { subject.dispose(); }
 });
+
+test('mixed photos, GIFs, MP4 and MOV files upload together in their chosen order', async () => {
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? Response.json({ post: { id: 'mixed-moment', moderation_status: 'approved' } }, { status: 201 })
+    : Response.json(emptyGallery));
+  try {
+    choosePhoto(subject.state);
+    const files = [new File(['GIF89a'], 'animation.gif', { type: 'image/gif' }),
+      new File(['video'], 'clip.mp4', { type: 'video/mp4' }), new File(['video'], 'phone.MOV')];
+    subject.state.choosePhoto({ target: { files } });
+    assert.equal(subject.state.photos.value.length, 4);
+    await subject.state.submitPost();
+    const body = subject.calls.find(call => call.options.method === 'POST').options.body;
+    assert.deepEqual(body.getAll('photos').map(file => file.name), ['moment.png', 'animation.gif', 'clip.mp4', 'phone.MOV']);
+    assert.equal(subject.state.isVideoUrl('https://example.com/clip.MOV?signature=test'), true);
+    assert.equal(subject.state.mediaIsVideo({ media: [{ url: '/opaque', type: 'video' }] }, 0), true);
+  } finally { subject.dispose(); }
+});
+
+test('large GIFs and videos bypass the still-photo canvas optimizer', async () => {
+  const subject = page(async () => Response.json(emptyGallery));
+  const originalDocument = globalThis.document, originalImage = globalThis.Image;
+  let imageDecodes = 0;
+  globalThis.document = {};
+  globalThis.Image = class { constructor() { imageDecodes++; throw new Error('Must not decode media as a still image'); } };
+  try {
+    for (const [name, type] of [['animation.gif', 'image/gif'], ['clip.mp4', 'video/mp4'], ['phone.MOV', '']]) {
+      const file = { name, type, size: 4 * 1024 * 1024 };
+      assert.equal(await subject.state.optimizePhotoForUpload(file), file);
+    }
+    assert.equal(imageDecodes, 0);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument;
+    if (originalImage === undefined) delete globalThis.Image; else globalThis.Image = originalImage;
+    subject.dispose();
+  }
+});
+
+test('browser reactions persist the anonymous browser ID and apply to the captured file only', async () => {
+  const originalWindow = globalThis.window;
+  const storage = new Map();
+  globalThis.window = { localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) } };
+  const post = { ...savedPost, moderation_status: 'approved', media: [
+    { url: '/one.jpg', type: 'image', reactions: { heart: 4, like: 0, star: 0 }, viewer_reactions: [] },
+    { url: '/two.mp4', type: 'video', reactions: { heart: 0, like: 0, star: 0 }, viewer_reactions: [] },
+  ] };
+  const subject = page(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    return Response.json({ post_id: body.post_id, media_index: body.media_index,
+      reactions: { heart: body.active ? 5 : 4, like: 0, star: 0 }, viewer_reactions: body.active ? ['heart'] : [] });
+  });
+  const reopened = page(async () => Response.json(emptyGallery));
+  try {
+    await Promise.all([subject.state.toggleReaction(post, 0, 'heart'), subject.state.toggleReaction(post, 0, 'heart')]);
+    assert.equal(subject.calls.length, 1);
+    const first = subject.calls[0];
+    const browser = JSON.parse(first.options.body).browser_id;
+    assert.equal(first.url, 'https://example.com/prefix/api/rca/reactions/');
+    assert.equal(first.options.credentials, 'omit');
+    assert.equal(first.options.headers.Authorization, undefined);
+    assert.equal(JSON.parse(first.options.body).media_index, 0);
+    assert.equal(subject.state.reactionState(post, 0).reactions.heart, 5);
+    assert.equal(subject.state.reactionState(post, 1).reactions.heart, 0);
+    assert.equal(reopened.state.initializeBrowserId(), browser);
+    await reopened.state.loadGallery();
+    assert.equal(new URL(reopened.calls[0].url).searchParams.get('browser_id'), browser);
+    await subject.state.toggleReaction(post, 0, 'heart');
+    assert.equal(JSON.parse(subject.calls[1].options.body).active, false);
+    assert.deepEqual(subject.state.reactionState(post, 0).viewer_reactions, []);
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow;
+    subject.dispose(); reopened.dispose();
+  }
+});
+
+test('failed reactions retain saved counts and hidden media cannot send a reaction', async () => {
+  const subject = page(async () => Response.json({ error: 'Try again' }, { status: 503 }));
+  const post = { ...savedPost, moderation_status: 'approved', media: [{ reactions: { heart: 3 }, viewer_reactions: [] }] };
+  try {
+    await subject.state.toggleReaction(post, 0, 'heart');
+    assert.equal(subject.state.reactionState(post, 0).reactions.heart, 3);
+    assert.equal(subject.state.reactionErrors[subject.state.reactionKey(post, 0)], 'Try again');
+    assert.equal(subject.state.reactionPending[subject.state.reactionKey(post, 0)], false);
+    await subject.state.toggleReaction({ ...post, is_public: false }, 0, 'heart');
+    assert.equal(subject.calls.length, 1);
+  } finally { subject.dispose(); }
+});
+
+test('refresh uses shared reaction counts while a late gallery response cannot erase a newly saved reaction', async () => {
+  let release;
+  const post = { ...savedPost, moderation_status: 'approved', media: [
+    { url: '/one.jpg', reactions: { heart: 9, like: 0, star: 0 }, viewer_reactions: ['heart'] },
+  ] };
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? Response.json({ reactions: { heart: 8, like: 0, star: 0 }, viewer_reactions: [] })
+    : new Promise(resolve => { release = resolve; }));
+  try {
+    const loading = subject.state.loadGallery();
+    await subject.state.toggleReaction(post, 0, 'heart');
+    release(Response.json({ ...emptyGallery, posts: [post], count: 1, total_posts: 1 }));
+    await loading;
+    assert.equal(subject.state.reactionState(subject.state.posts.value[0], 0).reactions.heart, 8);
+    const refreshed = subject.state.loadGallery();
+    release(Response.json({ ...emptyGallery, posts: [post], count: 1, total_posts: 1 }));
+    await refreshed;
+    assert.equal(subject.state.reactionState(subject.state.posts.value[0], 0).reactions.heart, 9);
+  } finally { subject.dispose(); }
+});
+
+test('viewer navigation pauses video and preserves native video arrow-key controls', () => {
+  const subject = page(async () => Response.json(emptyGallery));
+  let pauses = 0, prevented = 0;
+  try {
+    subject.state.photoDialog.value = { querySelectorAll: () => [{ pause() { pauses++; } }] };
+    subject.state.selectedPost.value = { ...savedPost, photo_urls: ['/one.mp4', '/two.jpg'] };
+    for (const tagName of ['VIDEO', 'INPUT', 'TEXTAREA']) subject.state.navigateViewer({ target: { tagName }, preventDefault() { prevented++; } }, 1);
+    assert.equal(subject.state.selectedPhotoIndex.value, 0);
+    assert.equal(pauses, 0);
+    subject.state.navigateViewer({ target: { tagName: 'DIALOG' }, preventDefault() { prevented++; } }, 1);
+    assert.equal(subject.state.selectedPhotoIndex.value, 1);
+    assert.equal(pauses, 1);
+    assert.equal(prevented, 1);
+  } finally { subject.dispose(); }
+});
+
+test('comment threads and drafts stay separate for each media item and load older pages', async () => {
+  const subject = page(async url => {
+    const query = new URL(url).searchParams;
+    const index = query.get('media_index'), page = query.get('page');
+    return Response.json({ comments: [{ id: `${index}-${page}`, body: 'A kind comment', display_name: 'Guest' }], count: 2, has_more: page === '1' });
+  });
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    subject.state.commentThread(post, 0).draft = 'For the picture';
+    subject.state.commentThread(post, 1).draft = 'For the video';
+    await subject.state.loadComments(post, 0);
+    await subject.state.loadComments(post, 1);
+    await subject.state.loadComments(post, 0, true);
+    assert.deepEqual(subject.state.commentThread(post, 0).items.map(item => item.id), ['0-1', '0-2']);
+    assert.deepEqual(subject.state.commentThread(post, 1).items.map(item => item.id), ['1-1']);
+    assert.equal(subject.state.commentThread(post, 0).draft, 'For the picture');
+    assert.equal(subject.state.commentThread(post, 1).draft, 'For the video');
+    assert.equal(subject.state.commentThread(post, 0).hasMore, false);
+    assert.equal(new URL(subject.calls[0].url).pathname, '/prefix/api/rca/comments/');
+    assert.equal(subject.state.commentCount(post, 1), 2);
+  } finally { subject.dispose(); }
+});
+
+test('failed comment posting preserves its draft and request ID; retry saves once without login', async () => {
+  let attempts = 0;
+  const subject = page(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    return ++attempts === 1 ? Response.json({ error: 'Try again' }, { status: 503 })
+      : Response.json({ comment: { id: body.request_id, body: body.body, display_name: body.display_name || 'Guest', can_delete: true }, count: 1 });
+  });
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    const thread = subject.state.commentThread(post, 1);
+    thread.draft = 'This video is lovely';
+    await subject.state.submitComment(post, 1);
+    assert.equal(thread.draft, 'This video is lovely');
+    assert.equal(thread.error, 'Try again');
+    await subject.state.submitComment(post, 1);
+    const payloads = subject.calls.map(call => JSON.parse(call.options.body));
+    assert.equal(payloads[0].request_id, payloads[1].request_id);
+    assert.equal(payloads[1].media_index, 1);
+    assert.equal(subject.calls[1].options.credentials, 'omit');
+    assert.equal(subject.calls[1].options.headers.Authorization, undefined);
+    assert.equal(thread.draft, '');
+    assert.equal(thread.items.length, 1);
+    assert.equal(thread.items[0].display_name, 'Guest');
+    assert.equal(subject.state.commentCount(post, 1), 1);
+    assert.equal(subject.state.commentCount(post, 0), 0);
+    const calls = subject.calls.length;
+    thread.draft = 'x'.repeat(1001);
+    await subject.state.submitComment(post, 1);
+    assert.equal(subject.calls.length, calls);
+    await subject.state.submitComment({ ...post, is_public: false }, 1);
+    assert.equal(subject.calls.length, calls);
+  } finally { subject.dispose(); }
+});
+
+test('a comment saved during a slow load is retained when the old response arrives', async () => {
+  let release;
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? Response.json({ comment: { id: 'new-comment', body: 'Hello', display_name: 'Guest' }, count: 1 })
+    : new Promise(resolve => { release = resolve; }));
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    const loading = subject.state.loadComments(post, 0);
+    subject.state.commentThread(post, 0).draft = 'Hello';
+    await subject.state.submitComment(post, 0);
+    release(Response.json({ comments: [], count: 0, has_more: false }));
+    await loading;
+    assert.equal(subject.state.commentThread(post, 0).items[0].id, 'new-comment');
+    assert.equal(subject.state.commentThread(post, 0).loading, false);
+    assert.equal(subject.state.commentCount(post, 0), 1);
+  } finally { subject.dispose(); }
+});
+
+test('comment deletion respects ownership, updates counts and refreshes pagination', async () => {
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? Response.json({ deleted: 'mine', count: 0 })
+    : Response.json({ comments: [], count: 0, has_more: false }));
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    const mine = { id: 'mine', can_delete: true }, other = { id: 'other', can_delete: false };
+    subject.state.commentThread(post, 0).items = [mine];
+    await subject.state.deleteComment(post, 0, other);
+    assert.equal(subject.calls.length, 0);
+    await subject.state.deleteComment(post, 0, mine);
+    assert.equal(JSON.parse(subject.calls[0].options.body).action, 'delete');
+    assert.equal(subject.state.commentThread(post, 0).items.length, 0);
+    assert.equal(subject.state.commentThread(post, 0).page, 1);
+    assert.equal(subject.state.commentCount(post, 0), 0);
+  } finally { subject.dispose(); }
+});
+
+test('watermarked image downloads use the selected file, configured API prefix and a real image filename', async () => {
+  const originalDocument = globalThis.document;
+  const anchors = [];
+  globalThis.document = { body: { appendChild(anchor) { anchor.attached = true; } },
+    createElement() { const anchor = { click() { this.clicked = true; }, remove() { this.removed = true; } }; anchors.push(anchor); return anchor; } };
+  const subject = page(async () => new Response(new Blob(['image-bytes'], { type: 'image/gif' })));
+  const post = { ...savedPost, photo_urls: ['/one.jpg', '/two.gif'] };
+  let objectUrl;
+  try {
+    await Promise.all([subject.state.downloadImage(post, 1), subject.state.downloadImage(post, 1)]);
+    assert.equal(subject.calls.length, 1);
+    const url = new URL(subject.calls[0].url);
+    assert.equal(url.pathname, '/prefix/api/rca/download/');
+    assert.equal(url.searchParams.get('media_index'), '1');
+    assert.equal(url.searchParams.get('post_id'), savedPost.id);
+    assert.equal(subject.calls[0].options.credentials, 'omit');
+    assert.equal(subject.calls[0].options.headers.Authorization, undefined);
+    assert.equal(anchors[0].download, 'RCA2026-post-1-image-2.gif');
+    assert.ok(anchors[0].attached && anchors[0].clicked && anchors[0].removed);
+    objectUrl = anchors[0].href;
+    assert.equal((await fetch(objectUrl)).ok, true);
+    assert.equal(subject.state.downloadPending[subject.state.reactionKey(post, 1)], false);
+  } finally {
+    subject.dispose();
+    if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument;
+  }
+  assert.equal(await fetch(objectUrl).catch(() => null), null);
+});
+
+test('failed downloads report per-file errors, reject non-image responses and never fetch videos', async () => {
+  let attempts = 0;
+  const subject = page(async () => ++attempts === 1 ? Response.json({ error: 'Please retry' }, { status: 503 }) : Response.json({ not: 'an image' }));
+  const post = { ...savedPost, photo_urls: ['/one.jpg', '/clip.mp4'] };
+  try {
+    await subject.state.downloadImage(post, 1);
+    assert.equal(subject.calls.length, 0);
+    await subject.state.downloadImage(post, 0);
+    assert.equal(subject.state.downloadErrors[subject.state.reactionKey(post, 0)], 'Please retry');
+    await subject.state.downloadImage(post, 0);
+    assert.match(subject.state.downloadErrors[subject.state.reactionKey(post, 0)], /did not return a downloadable image/);
+    assert.equal(subject.state.downloadPending[subject.state.reactionKey(post, 0)], false);
+    const timestamp = subject.state.watermarkTimestamp('2026-12-03T05:17:00Z');
+    assert.match(timestamp, /2026/);
+    assert.match(timestamp, /01:17 PM PHT/);
+    assert.equal(subject.state.watermarkTimestamp('invalid'), '');
+  } finally { subject.dispose(); }
+});
