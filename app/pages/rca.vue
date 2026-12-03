@@ -25,7 +25,8 @@ const reactionOptions = [
 ];
 const reactionOverrides = reactive({}), reactionPending = reactive({}), reactionErrors = reactive({});
 let reactionRevision = 0;
-const videoErrors = reactive({});
+const mediaErrors = reactive({}), mediaReloads = reactive({}), mediaRetryPending = reactive({});
+const mediaFallbacks = reactive({}), mediaFetches = new Map();
 const commentName = ref('');
 const commentThreads = reactive({}), commentCountOverrides = reactive({});
 const posts = ref([]), hashtags = ref([]), totalPosts = ref(0), matchCount = ref(0);
@@ -271,13 +272,88 @@ async function downloadImage(post, index) {
     downloadPending[key] = false;
   }
 }
+function clearnURLS(url) {
+  if (typeof url !== 'string') return url;
+  // Match the file path only; media API routes need their query parameters.
+  const path = url.split(/[?#]/, 1)[0];
+  return /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|mp4|mov|avi)$/i.test(path) ? path : url;
+}
+function postMediaUrls(post) {
+  const urls = post?.media?.length ? post.media.map(item => item.url)
+    : post?.photo_urls?.length ? post.photo_urls : post?.photo_url ? [post.photo_url] : [];
+  return urls.map(url => {
+    // Hidden previews use private signed storage links and still need authorization.
+    if (post?.is_public !== false) url = clearnURLS(url);
+    if (typeof url !== 'string' || !url.startsWith('/')) return url;
+    const resolved = new URL(url, apiUrl);
+    if (resolved.pathname.endsWith('/api/rca/media/')) return apiUrl.replace(/posts\/$/, 'media/') + resolved.search;
+    return resolved.href;
+  });
+}
 function postPhotos(post) {
-  if (post?.media?.length) return post.media.map(item => item.url);
-  return post?.photo_urls?.length ? post.photo_urls : post?.photo_url ? [post.photo_url] : [];
+  return postMediaUrls(post).map((url, index) => {
+    const fallback = mediaFallbacks[reactionKey(post, index)];
+    return fallback?.source === url && fallback.token === auth.token.value ? fallback.url : url;
+  });
 }
 function isVideoUrl(url) { return /\.(?:mp4|mov)(?:[?#]|$)/i.test(url || ''); }
-function mediaIsVideo(post, index) { return post?.media?.[index]?.type === 'video' || isVideoUrl(postPhotos(post)[index]); }
+function mediaIsVideo(post, index) { return post?.media?.[index]?.type === 'video' || isVideoUrl(postMediaUrls(post)[index]); }
 function reactionKey(post, index) { return `${post.id}:${index}`; }
+function mediaElementKey(post, index) { return `${reactionKey(post, index)}:${postPhotos(post)[index]}:${mediaReloads[reactionKey(post, index)] || 0}`; }
+function releaseMediaFallback(key) {
+  mediaFetches.get(key)?.abort(); mediaFetches.delete(key);
+  if (mediaFallbacks[key]) URL.revokeObjectURL(mediaFallbacks[key].url);
+  delete mediaFallbacks[key];
+}
+function clearMediaFallbacks() {
+  for (const key of new Set([...mediaFetches.keys(), ...Object.keys(mediaFallbacks)])) releaseMediaFallback(key);
+}
+async function handleMediaError(post, index) {
+  const key = reactionKey(post, index), token = auth.token.value;
+  mediaErrors[key] = true;
+  if (!token || mediaFetches.has(key) || mediaFallbacks[key]) return;
+  const source = postMediaUrls(post)[index];
+  const endpoint = new URL(apiUrl.replace(/posts\/$/, 'media/'));
+  let url;
+  try { url = new URL(source); } catch { return; }
+  // Native image/video elements cannot send our Bearer token. Fetch only our
+  // own API media with authorization, then share its blob across all previews.
+  if (url.origin !== endpoint.origin || url.pathname !== endpoint.pathname) return;
+  const controller = new AbortController();
+  mediaFetches.set(key, controller);
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch(source, { credentials: 'omit', cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (!blob.size || !/^(?:image|video)\//i.test(blob.type)) return;
+    if (disposed || token !== auth.token.value || mediaFetches.get(key) !== controller || source !== postMediaUrls(post)[index]) return;
+    mediaFallbacks[key] = { source, token, url: URL.createObjectURL(blob) };
+    delete mediaErrors[key];
+  } catch {
+    // Keep the normal Retry control available when the authenticated read fails.
+  } finally {
+    clearTimeout(timeout);
+    if (mediaFetches.get(key) === controller) mediaFetches.delete(key);
+  }
+}
+watch(() => auth.token.value, clearMediaFallbacks, { flush: 'sync' });
+async function retryMedia(post, index) {
+  const key = reactionKey(post, index);
+  if (mediaRetryPending[key]) return;
+  mediaRetryPending[key] = true;
+  try {
+    if (post.is_public === false && photoSettings.authorized) {
+      await photoSettings.loadReview(photoSettings.page);
+      const refreshed = photoSettings.posts.find(item => item.id === post.id);
+      if (refreshed) Object.assign(post, refreshed);
+    }
+    releaseMediaFallback(key);
+    delete mediaErrors[key];
+    mediaReloads[key] = (mediaReloads[key] || 0) + 1;
+  } finally { mediaRetryPending[key] = false; }
+}
 function refreshReactionCounts(incoming, previousRevision) {
   if (reactionRevision !== previousRevision) return;
   for (const post of incoming) {
@@ -319,7 +395,7 @@ async function loadComments(post, index, append = false) {
     const known = new Set(thread.items.map(item => item.id));
     thread.items = append ? [...thread.items, ...data.comments.filter(item => !known.has(item.id))] : data.comments;
     thread.count = data.count; thread.page = page; thread.hasMore = data.has_more;
-    commentCountOverrides[reactionKey(post, index)] = data.count;
+    commentCountOverrides[reactionKey(post, index)] = data.public_count ?? data.count;
   } catch (error) {
     if (!disposed && current === thread.generation) thread.error = error.name === 'AbortError' ? 'Comments took too long to load. Please try again.' : error.message;
   } finally { if (current === thread.generation) thread.loading = false; }
@@ -347,7 +423,7 @@ async function submitComment(post, index) {
     if (disposed) return;
     ++thread.generation; thread.loading = false;
     thread.items = [data.comment, ...thread.items.filter(item => item.id !== data.comment.id)];
-    thread.count = data.count; commentCountOverrides[reactionKey(post, index)] = data.count;
+    thread.count = data.count; commentCountOverrides[reactionKey(post, index)] = data.public_count ?? data.count;
     thread.hasMore = data.count > thread.items.length; ++reactionRevision;
     thread.draft = ''; thread.requestId = '';
   } catch (error) {
@@ -356,7 +432,7 @@ async function submitComment(post, index) {
 }
 async function deleteComment(post, index, comment) {
   const thread = commentThread(post, index);
-  if (!comment.can_delete || comment.deleting) return;
+  if (!comment.can_delete || comment.deleting || comment.moderating) return;
   comment.deleting = true; thread.error = '';
   try {
     const data = await request(commentsUrl, { method: 'POST', credentials: 'omit',
@@ -366,11 +442,31 @@ async function deleteComment(post, index, comment) {
     if (disposed) return;
     ++thread.generation; thread.loading = false;
     thread.items = thread.items.filter(item => item.id !== comment.id);
-    thread.count = data.count; commentCountOverrides[reactionKey(post, index)] = data.count;
+    thread.count = data.count; commentCountOverrides[reactionKey(post, index)] = data.public_count ?? data.count;
     ++reactionRevision;
     await loadComments(post, index);
   } catch (error) { if (!disposed) thread.error = error.message; }
   finally { comment.deleting = false; }
+}
+async function setCommentHidden(post, index, comment) {
+  if (!photoSettings.authorized || !auth.token.value || comment.moderating || comment.deleting) return;
+  const thread = commentThread(post, index), token = auth.token.value;
+  const hidden = !comment.is_hidden;
+  comment.moderating = true; thread.error = '';
+  try {
+    const data = await request(commentsUrl, { method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', ...commentHeaders() },
+      body: JSON.stringify({ action: hidden ? 'hide' : 'unhide', comment_id: comment.id, browser_id: initializeBrowserId() }) });
+    if (data.comment?.id !== comment.id || data.comment.is_hidden !== hidden || typeof data.count !== 'number' || typeof data.public_count !== 'number') {
+      throw new Error('This comment could not be updated. Please try again.');
+    }
+    if (disposed || token !== auth.token.value || !photoSettings.authorized) return;
+    ++thread.generation; thread.loading = false;
+    thread.items = thread.items.map(item => item.id === comment.id ? data.comment : item);
+    thread.count = data.count; commentCountOverrides[reactionKey(post, index)] = data.public_count;
+    ++reactionRevision;
+  } catch (error) { if (!disposed && token === auth.token.value) thread.error = error.message; }
+  finally { comment.moderating = false; }
 }
 async function openComments(post, index) {
   await openPhoto(post, index);
@@ -577,6 +673,7 @@ function createPhotoSettings() {
   }
   function clearAccess() {
     authorized.value = false; expanded.value = false; posts.value = []; selected.value = [];
+    for (const key of Object.keys(commentThreads)) { ++commentThreads[key].generation; delete commentThreads[key]; }
     deleteIds.value = []; deleteError.value = ''; deleteReturnFocus = null;
     closePhoto(); selectedPost.value = null;
   }
@@ -604,6 +701,7 @@ function refreshGallery() {
 
 onBeforeUnmount(() => {
   disposed = true; ++generation; clearTimeout(searchTimer);
+  clearMediaFallbacks();
   controllers.forEach(controller => controller.abort()); clearPhoto();
   downloadCleanupTimers.forEach(timer => clearTimeout(timer)); downloadCleanupTimers.clear();
   downloadObjectUrls.forEach(url => URL.revokeObjectURL(url)); downloadObjectUrls.clear();
@@ -713,8 +811,8 @@ onBeforeUnmount(() => {
             </div>
             <div class="relative">
             <button type="button" class="group relative block w-full overflow-hidden bg-[#e5eadf]" :class="layout === 'feed' ? 'aspect-[4/3]' : 'aspect-square'" :aria-label="`Open ${mediaIsVideo(post, cardPhotoIndex(post)) ? 'video' : 'image'} ${cardPhotoIndex(post) + 1} of ${postPhotos(post).length} shared by ${post.display_name}`" @click="openPhoto(post)">
-              <video v-if="mediaIsVideo(post, cardPhotoIndex(post))" :key="cardPhoto(post)" :src="cardPhoto(post)" muted playsinline preload="metadata" class="h-full w-full object-contain" aria-hidden="true"></video>
-              <img v-else :src="cardPhoto(post)" :alt="post.caption || `RCA General Assembly moment shared by ${post.display_name}`" loading="lazy" width="600" height="600" class="h-full w-full transition-transform duration-300 group-hover:scale-[1.035] motion-reduce:transition-none" :class="layout === 'feed' ? 'object-contain' : 'object-cover'" />
+              <video v-if="mediaIsVideo(post, cardPhotoIndex(post))" :key="mediaElementKey(post, cardPhotoIndex(post))" :src="cardPhoto(post)" muted playsinline preload="metadata" class="h-full w-full object-contain" aria-hidden="true" @error="handleMediaError(post, cardPhotoIndex(post))" @loadedmetadata="delete mediaErrors[reactionKey(post, cardPhotoIndex(post))]"></video>
+              <img v-else :key="mediaElementKey(post, cardPhotoIndex(post))" :src="cardPhoto(post)" :alt="post.caption || `RCA General Assembly moment shared by ${post.display_name}`" loading="lazy" width="600" height="600" class="h-full w-full transition-transform duration-300 group-hover:scale-[1.035] motion-reduce:transition-none" :class="layout === 'feed' ? 'object-contain' : 'object-cover'" @error="handleMediaError(post, cardPhotoIndex(post))" @load="delete mediaErrors[reactionKey(post, cardPhotoIndex(post))]" />
               <span v-if="!mediaIsVideo(post, cardPhotoIndex(post))" class="pointer-events-none absolute inset-x-0 bg-gradient-to-t from-black/80 via-black/50 to-transparent px-3 pb-2 pt-5 text-left text-white" :class="postPhotos(post).length > 1 ? 'bottom-14' : 'bottom-0'">
                 <span class="block break-words text-xs font-semibold">Uploaded by {{ post.display_name }}</span>
                 <time :datetime="post.created_at" class="block text-[11px] text-white/90">{{ watermarkTimestamp(post.created_at) }}</time>
@@ -727,10 +825,10 @@ onBeforeUnmount(() => {
             <div v-if="postPhotos(post).length > 1" class="absolute bottom-0 left-0 right-12 grid max-w-[208px] grid-cols-4 gap-1 overflow-hidden bg-[#102a2680] p-1" :aria-label="`Media shared by ${post.display_name}`">
               <button v-for="(url, index) in postPhotos(post).slice(0, 3)" :key="index" type="button" class="h-11 min-w-0 overflow-hidden rounded border-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" :class="cardPhotoIndex(post) === index ? 'border-white' : 'border-transparent opacity-70 hover:opacity-100'" :aria-label="`Show media ${index + 1} of ${postPhotos(post).length} by ${post.display_name}`" :aria-pressed="cardPhotoIndex(post) === index" @click="activePhotos[post.id] = index">
                 <span v-if="mediaIsVideo(post, index)" class="grid h-full place-items-center bg-[#102a26] text-xs text-white" aria-hidden="true">▶</span>
-                <img v-else :src="url" alt="" loading="lazy" class="h-full w-full object-cover" />
+                <img v-else :src="url" alt="" loading="lazy" class="h-full w-full object-cover" @error="handleMediaError(post, index)" />
               </button>
               <button v-if="postPhotos(post).length > 3" type="button" class="relative h-11 min-w-0 overflow-hidden rounded border-2 border-white/50 bg-[#102a26] text-sm font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" :aria-label="`View ${postPhotos(post).length - 3} more photos by ${post.display_name}`" @click="openPhoto(post, 3)">
-                <img v-if="!mediaIsVideo(post, 3)" :src="postPhotos(post)[3]" alt="" loading="lazy" class="h-full w-full object-cover opacity-30" />
+                <img v-if="!mediaIsVideo(post, 3)" :src="postPhotos(post)[3]" alt="" loading="lazy" class="h-full w-full object-cover opacity-30" @error="handleMediaError(post, 3)" />
                 <span class="absolute inset-0 grid place-items-center">+{{ postPhotos(post).length - 3 }}</span>
               </button>
             </div>
@@ -749,6 +847,7 @@ onBeforeUnmount(() => {
               </div>
               <p v-if="reactionErrors[reactionKey(post, cardPhotoIndex(post))]" role="alert" class="mb-3 text-xs text-red-700">{{ reactionErrors[reactionKey(post, cardPhotoIndex(post))] }}</p>
               <p v-if="downloadErrors[reactionKey(post, cardPhotoIndex(post))]" role="alert" class="mb-3 text-xs text-red-700">{{ downloadErrors[reactionKey(post, cardPhotoIndex(post))] }}</p>
+              <p v-if="mediaErrors[reactionKey(post, cardPhotoIndex(post))]" role="status" class="mb-3 text-xs text-[#7b4c30]">This media could not be loaded. <button type="button" class="min-h-[44px] font-semibold underline" :disabled="mediaRetryPending[reactionKey(post, cardPhotoIndex(post))]" @click="retryMedia(post, cardPhotoIndex(post))">Retry</button></p>
               <div v-if="photoSettings.authorized" class="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <span class="rounded-full bg-[#edf2e7] px-2 py-1 text-xs font-semibold text-[#53634e]">{{ post.is_public ? 'Public' : 'Hidden' }}</span>
                 <label class="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold">
@@ -864,8 +963,8 @@ onBeforeUnmount(() => {
       <div v-if="selectedPost" class="relative">
         <button type="button" class="absolute right-3 top-3 z-10 h-11 w-11 rounded-full border border-white/40 bg-[#10251dcc] text-[28px] leading-none text-white" aria-label="Close media viewer" @click="closePhoto">×</button>
         <div class="relative bg-[#0b2117]">
-          <video v-if="mediaIsVideo(selectedPost, selectedPhotoIndex)" :key="selectedPhotoUrls[selectedPhotoIndex]" :src="selectedPhotoUrls[selectedPhotoIndex]" controls playsinline preload="metadata" class="block max-h-[70dvh] min-h-[240px] w-full object-contain" :aria-label="`Video by ${selectedPost.display_name}`" @error="videoErrors[selectedPhotoUrls[selectedPhotoIndex]] = true"></video>
-          <img v-else :src="selectedPhotoUrls[selectedPhotoIndex]" :alt="`${selectedPost.caption || `Image by ${selectedPost.display_name}`} (${selectedPhotoIndex + 1} of ${selectedPhotoUrls.length})`" class="block max-h-[70dvh] w-full object-contain" />
+          <video v-if="mediaIsVideo(selectedPost, selectedPhotoIndex)" :key="mediaElementKey(selectedPost, selectedPhotoIndex)" :src="selectedPhotoUrls[selectedPhotoIndex]" controls playsinline preload="metadata" class="block max-h-[70dvh] min-h-[240px] w-full object-contain" :aria-label="`Video by ${selectedPost.display_name}`" @error="handleMediaError(selectedPost, selectedPhotoIndex)" @loadedmetadata="delete mediaErrors[reactionKey(selectedPost, selectedPhotoIndex)]"></video>
+          <img v-else :key="mediaElementKey(selectedPost, selectedPhotoIndex)" :src="selectedPhotoUrls[selectedPhotoIndex]" :alt="`${selectedPost.caption || `Image by ${selectedPost.display_name}`} (${selectedPhotoIndex + 1} of ${selectedPhotoUrls.length})`" class="block max-h-[70dvh] w-full object-contain" @error="handleMediaError(selectedPost, selectedPhotoIndex)" @load="delete mediaErrors[reactionKey(selectedPost, selectedPhotoIndex)]" />
           <div v-if="!mediaIsVideo(selectedPost, selectedPhotoIndex)" class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/50 to-transparent px-5 pb-4 pt-10 text-white">
             <p class="break-words text-sm font-semibold">Uploaded by {{ selectedPost.display_name }}</p>
             <time :datetime="selectedPost.created_at" class="block text-xs text-white/90">{{ watermarkTimestamp(selectedPost.created_at) }}</time>
@@ -877,7 +976,7 @@ onBeforeUnmount(() => {
             <span class="absolute left-3 top-3 rounded-full bg-[#10251dcc] px-3 py-1 text-xs text-white" role="status">{{ selectedPhotoIndex + 1 }} / {{ selectedPhotoUrls.length }}</span>
           </template>
         </div>
-        <p v-if="videoErrors[selectedPhotoUrls[selectedPhotoIndex]]" class="px-6 py-3 text-sm text-[#7b4c30]" role="status">This browser cannot play this video. <a :href="selectedPhotoUrls[selectedPhotoIndex]" target="_blank" rel="noopener noreferrer" class="font-semibold underline">Open the original video</a>.</p>
+        <p v-if="mediaErrors[reactionKey(selectedPost, selectedPhotoIndex)]" class="flex flex-wrap items-center gap-3 px-6 py-3 text-sm text-[#7b4c30]" role="status"><span>This {{ mediaIsVideo(selectedPost, selectedPhotoIndex) ? 'video' : 'image' }} could not be loaded.</span><button type="button" class="min-h-[44px] font-semibold underline" :disabled="mediaRetryPending[reactionKey(selectedPost, selectedPhotoIndex)]" @click="retryMedia(selectedPost, selectedPhotoIndex)">Retry</button><a :href="selectedPhotoUrls[selectedPhotoIndex]" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center font-semibold underline">Open {{ mediaIsVideo(selectedPost, selectedPhotoIndex) ? 'video' : 'image' }}</a></p>
         <div class="flex flex-wrap gap-2 px-6 py-3" role="group" :aria-label="`Reactions for media ${selectedPhotoIndex + 1}`">
           <button v-for="reaction in reactionOptions" :key="reaction.kind" type="button" class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 border-0 bg-transparent p-0 text-sm hover:opacity-80" :aria-label="`${reaction.label}: ${reactionState(selectedPost, selectedPhotoIndex).reactions?.[reaction.kind] || 0}`" :title="reaction.label" :aria-pressed="!!reactionState(selectedPost, selectedPhotoIndex).viewer_reactions?.includes(reaction.kind)" :disabled="!canReact(selectedPost) || reactionPending[reactionKey(selectedPost, selectedPhotoIndex)]" @click="toggleReaction(selectedPost, selectedPhotoIndex, reaction.kind)">
             <svg viewBox="0 0 24 24" fill="currentColor" class="h-6 w-6 transition-transform motion-reduce:transition-none" :class="[reaction.color, reactionState(selectedPost, selectedPhotoIndex).viewer_reactions?.includes(reaction.kind) ? 'scale-110' : 'opacity-60']" aria-hidden="true"><path :d="reaction.path" /></svg>
@@ -891,12 +990,13 @@ onBeforeUnmount(() => {
         <p v-if="reactionErrors[reactionKey(selectedPost, selectedPhotoIndex)]" role="alert" class="px-6 pb-3 text-sm text-red-700">{{ reactionErrors[reactionKey(selectedPost, selectedPhotoIndex)] }}</p>
         <p v-if="downloadErrors[reactionKey(selectedPost, selectedPhotoIndex)]" role="alert" class="px-6 pb-3 text-sm text-red-700">{{ downloadErrors[reactionKey(selectedPost, selectedPhotoIndex)] }}</p>
         <div v-if="selectedPhotoUrls.length > 1" class="flex gap-2 overflow-x-auto p-3" aria-label="Moment media">
-          <button v-for="(url, index) in selectedPhotoUrls" :key="index" type="button" class="h-14 w-14 shrink-0 overflow-hidden rounded border-2" :class="selectedPhotoIndex === index ? 'border-[#16563c]' : 'border-transparent opacity-60 hover:opacity-100'" :aria-label="`View media ${index + 1} of ${selectedPhotoUrls.length}`" :aria-pressed="selectedPhotoIndex === index" @click="pauseViewerVideos(); selectedPhotoIndex = index"><span v-if="mediaIsVideo(selectedPost, index)" class="grid h-full place-items-center bg-[#102a26] text-white" aria-hidden="true">▶</span><img v-else :src="url" alt="" class="h-full w-full object-cover" /></button>
+          <button v-for="(url, index) in selectedPhotoUrls" :key="index" type="button" class="h-14 w-14 shrink-0 overflow-hidden rounded border-2" :class="selectedPhotoIndex === index ? 'border-[#16563c]' : 'border-transparent opacity-60 hover:opacity-100'" :aria-label="`View media ${index + 1} of ${selectedPhotoUrls.length}`" :aria-pressed="selectedPhotoIndex === index" @click="pauseViewerVideos(); selectedPhotoIndex = index"><span v-if="mediaIsVideo(selectedPost, index)" class="grid h-full place-items-center bg-[#102a26] text-white" aria-hidden="true">▶</span><img v-else :src="url" alt="" class="h-full w-full object-cover" @error="handleMediaError(selectedPost, index)" /></button>
         </div>
         <div class="p-6"><h2 id="rca-lightbox-name" class="text-lg font-semibold">{{ selectedPost.display_name }}</h2><time :datetime="selectedPost.created_at" class="text-xs text-[#69766c]">{{ postDate(selectedPost.created_at) }} · PHT</time><p class="mt-3.5 whitespace-pre-wrap break-words">{{ selectedPost.caption }}</p><div class="mt-2 flex flex-wrap gap-x-2 gap-y-1"><button v-for="tag in selectedPost.hashtags" :key="tag" type="button" class="max-w-full break-words text-left text-sm font-medium text-[#50774a] hover:underline" @click="filterByTag(tag); closePhoto()">#{{ tag }}</button></div></div>
         <section :key="reactionKey(selectedPost, selectedPhotoIndex)" class="border-t border-[#dce2d8] bg-white p-6" aria-labelledby="rca-comments-heading">
-          <h3 id="rca-comments-heading" class="text-base font-semibold">Comments <span class="font-normal text-[#63765e]">({{ commentCount(selectedPost, selectedPhotoIndex) }})</span></h3>
+          <h3 id="rca-comments-heading" class="text-base font-semibold">Comments <span class="font-normal text-[#63765e]">({{ photoSettings.authorized ? commentThread(selectedPost, selectedPhotoIndex).count : commentCount(selectedPost, selectedPhotoIndex) }})</span></h3>
           <p class="mt-1 text-sm text-[#69766c]">For this {{ mediaIsVideo(selectedPost, selectedPhotoIndex) ? 'video' : 'picture' }}. No login needed.</p>
+          <p v-if="photoSettings.authorized" class="mt-1 text-xs text-[#69766c]">Hidden comments are visible only to Super Admins.</p>
           <form v-if="canReact(selectedPost)" class="mt-4" @submit.prevent="submitComment(selectedPost, selectedPhotoIndex)">
             <fieldset :disabled="commentThread(selectedPost, selectedPhotoIndex).sending" class="min-w-0 space-y-3">
               <div><label for="rca-comment-name" class="mb-1 block text-sm">Your name <span class="text-[#69766c]">(optional)</span></label><input id="rca-comment-name" v-model="commentName" type="text" autocomplete="name" maxlength="80" placeholder="Guest" class="min-h-[44px] w-full rounded-lg border border-[#dce2d8] px-3 py-2 text-base" @input="commentDraftChanged(selectedPost, selectedPhotoIndex)" /></div>
@@ -908,7 +1008,13 @@ onBeforeUnmount(() => {
           <p v-if="commentThread(selectedPost, selectedPhotoIndex).loading" role="status" class="mt-4 text-sm text-[#69766c]">Loading comments…</p>
           <ul v-if="commentThread(selectedPost, selectedPhotoIndex).items.length" class="mt-4 space-y-4" aria-label="Comments for this media item" aria-live="polite">
             <li v-for="comment in commentThread(selectedPost, selectedPhotoIndex).items" :key="comment.id" class="border-t border-[#edf0e9] pt-4">
-              <div class="flex items-start justify-between gap-3"><div class="min-w-0"><strong class="break-words text-sm">{{ comment.display_name }}</strong><time :datetime="comment.created_at" class="mt-0.5 block text-xs text-[#69766c]">{{ postDate(comment.created_at) }} · PHT</time></div><button v-if="comment.can_delete" type="button" class="min-h-[44px] shrink-0 px-1 text-xs text-red-700 hover:underline" :disabled="comment.deleting" :aria-label="`Delete comment by ${comment.display_name}`" @click="deleteComment(selectedPost, selectedPhotoIndex, comment)">{{ comment.deleting ? 'Deleting…' : 'Delete' }}</button></div>
+              <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                <div class="min-w-0"><strong class="break-words text-sm">{{ comment.display_name }}</strong><span v-if="photoSettings.authorized && comment.is_hidden" class="ml-2 rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">Hidden</span><time :datetime="comment.created_at" class="mt-0.5 block text-xs text-[#69766c]">{{ postDate(comment.created_at) }} · PHT</time></div>
+                <div class="flex shrink-0 gap-3">
+                  <button v-if="photoSettings.authorized" type="button" class="min-h-[44px] px-1 text-xs font-semibold text-[#00703c] hover:underline" :disabled="comment.moderating || comment.deleting" :aria-label="`${comment.is_hidden ? 'Unhide' : 'Hide'} comment by ${comment.display_name}`" @click="setCommentHidden(selectedPost, selectedPhotoIndex, comment)">{{ comment.moderating ? 'Saving…' : comment.is_hidden ? 'Unhide' : 'Hide' }}</button>
+                  <button v-if="comment.can_delete" type="button" class="min-h-[44px] px-1 text-xs text-red-700 hover:underline" :disabled="comment.deleting || comment.moderating" :aria-label="`Delete comment by ${comment.display_name}`" @click="deleteComment(selectedPost, selectedPhotoIndex, comment)">{{ comment.deleting ? 'Deleting…' : 'Delete' }}</button>
+                </div>
+              </div>
               <p class="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed">{{ comment.body }}</p>
             </li>
           </ul>

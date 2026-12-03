@@ -15,7 +15,7 @@ const compiled = compileScript(descriptor, { id: 'rca-test' }).content
 const emptyGallery = { posts: [], hashtags: [], total_posts: 0, count: 0, has_more: false };
 const savedPost = { id: 'post-1', display_name: 'RCA Guest', caption: 'Together', hashtags: ['rca2026'], photo_url: 'https://example.com/photo.jpg', created_at: '2026-12-02T04:00:00Z' };
 
-function page(fetch) {
+function page(fetch, token = null) {
   const mounted = [], unmounted = [], calls = [];
   const scope = Vue.effectScope();
   const vue = { ...Vue, onMounted: fn => mounted.push(fn), onBeforeUnmount: fn => unmounted.push(fn) };
@@ -23,7 +23,7 @@ function page(fetch) {
     `const { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } = Vue;\n${compiled}`)(
     vue, () => ({ public: { apiUrl: 'https://example.com/prefix/' } }), () => {},
     async (url, options) => { calls.push({ url, options }); return fetch(url, options); },
-    () => ({ token: Vue.ref(null), init() {} }),
+    () => ({ token: Vue.ref(token), init() {} }),
   );
   return {
     state: scope.run(() => component.setup({}, { expose() {} })), calls,
@@ -206,11 +206,11 @@ test('card thumbnails select the opening image and lightbox navigation wraps; ol
   try {
     const post = { ...savedPost, photo_urls: ['/one.jpg', '/two.jpg', '/three.jpg'] };
     subject.state.activePhotos.value[post.id] = 1;
-    assert.equal(subject.state.cardPhoto(post), '/two.jpg');
+    assert.equal(subject.state.cardPhoto(post), 'https://example.com/two.jpg');
     await subject.state.openPhoto(post);
     assert.equal(subject.state.selectedPhotoIndex.value, 1);
     subject.state.movePhoto(1);
-    assert.equal(subject.state.selectedPhotoUrls.value[subject.state.selectedPhotoIndex.value], '/three.jpg');
+    assert.equal(subject.state.selectedPhotoUrls.value[subject.state.selectedPhotoIndex.value], 'https://example.com/three.jpg');
     subject.state.movePhoto(1);
     assert.equal(subject.state.selectedPhotoIndex.value, 0);
     subject.state.movePhoto(-1);
@@ -440,6 +440,94 @@ test('comment deletion respects ownership, updates counts and refreshes paginati
   } finally { subject.dispose(); }
 });
 
+test('Super Admins hide and restore comments with verified authorization and separate public counts', async () => {
+  let release;
+  const subject = page(async (_url, options) => {
+    if (options.method !== 'POST') return new Promise(resolve => { release = resolve; });
+    const body = JSON.parse(options.body), hidden = body.action === 'hide';
+    return Response.json({ comment: { id: body.comment_id, body: 'Review me', can_hide: true, is_hidden: hidden }, count: 1, public_count: hidden ? 0 : 1 });
+  }, 'verified-admin-token');
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    subject.state.photoSettings.authorized = true;
+    const thread = subject.state.commentThread(post, 0);
+    thread.items = [{ id: 'review-comment', is_hidden: false }];
+    const loading = subject.state.loadComments(post, 0);
+    await Promise.all([subject.state.setCommentHidden(post, 0, thread.items[0]), subject.state.setCommentHidden(post, 0, thread.items[0])]);
+    assert.equal(subject.calls.length, 2);
+    assert.equal(subject.calls[1].options.headers.Authorization, 'Bearer verified-admin-token');
+    assert.equal(subject.calls[1].options.credentials, 'omit');
+    assert.equal(JSON.parse(subject.calls[1].options.body).action, 'hide');
+    assert.equal(thread.items[0].is_hidden, true);
+    assert.equal(thread.count, 1);
+    assert.equal(subject.state.commentCount(post, 0), 0);
+    release(Response.json({ comments: [{ id: 'review-comment', is_hidden: false }], count: 1, public_count: 1 }));
+    await loading;
+    assert.equal(thread.items[0].is_hidden, true);
+    assert.equal(thread.loading, false);
+    await subject.state.setCommentHidden(post, 0, thread.items[0]);
+    assert.equal(JSON.parse(subject.calls[2].options.body).action, 'unhide');
+    assert.equal(thread.items[0].is_hidden, false);
+    assert.equal(subject.state.commentCount(post, 0), 1);
+  } finally { subject.dispose(); }
+});
+
+test('comment visibility requires Super Admin access and failed updates retain the saved state', async () => {
+  const subject = page(async () => Response.json({ error: 'Please retry' }, { status: 503 }), 'admin-token');
+  const post = { ...savedPost, moderation_status: 'approved', media: [{ comment_count: 1 }] };
+  try {
+    const comment = { id: 'review-comment', can_hide: true, is_hidden: false };
+    subject.state.commentThread(post, 0).items = [comment];
+    await subject.state.setCommentHidden(post, 0, comment);
+    assert.equal(subject.calls.length, 0);
+    subject.state.photoSettings.authorized = true;
+    subject.state.auth.token.value = null;
+    await subject.state.setCommentHidden(post, 0, comment);
+    assert.equal(subject.calls.length, 0);
+    subject.state.auth.token.value = 'admin-token';
+    await subject.state.setCommentHidden(post, 0, comment);
+    assert.equal(comment.is_hidden, false);
+    assert.equal(comment.moderating, false);
+    assert.equal(subject.state.commentCount(post, 0), 1);
+    assert.equal(subject.state.commentThread(post, 0).error, 'Please retry');
+  } finally { subject.dispose(); }
+});
+
+test('signing out clears cached admin comments and closes their viewer', async () => {
+  const subject = page(async () => Response.json(emptyGallery), 'admin-token');
+  try {
+    await subject.mount();
+    await Vue.nextTick();
+    assert.equal(subject.state.photoSettings.authorized, true);
+    subject.state.selectedPost.value = savedPost;
+    await Vue.nextTick();
+    subject.state.commentThread(savedPost, 0).items = [{ id: 'hidden', body: 'Private review', is_hidden: true }];
+    subject.state.auth.token.value = null;
+    await Vue.nextTick();
+    assert.deepEqual(Object.keys(subject.state.commentThreads), []);
+    assert.equal(subject.state.selectedPost.value, null);
+    assert.equal(subject.state.photoSettings.authorized, false);
+  } finally { subject.dispose(); }
+});
+
+test('admin thread loading and posting retain public-only gallery counts', async () => {
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? Response.json({ comment: { id: 'new', body: 'Hello' }, count: 3, public_count: 2 })
+    : Response.json({ comments: [{ id: 'hidden', is_hidden: true }, { id: 'public' }], count: 2, public_count: 1, has_more: false }), 'admin-token');
+  const post = { ...savedPost, moderation_status: 'approved' };
+  try {
+    subject.state.photoSettings.authorized = true;
+    await subject.state.loadComments(post, 0);
+    assert.equal(subject.state.commentCount(post, 0), 1);
+    const thread = subject.state.commentThread(post, 0);
+    assert.equal(thread.count, 2);
+    thread.draft = 'Hello';
+    await subject.state.submitComment(post, 0);
+    assert.equal(thread.count, 3);
+    assert.equal(subject.state.commentCount(post, 0), 2);
+  } finally { subject.dispose(); }
+});
+
 test('watermarked image downloads use the selected file, configured API prefix and a real image filename', async () => {
   const originalDocument = globalThis.document;
   const anchors = [];
@@ -485,5 +573,46 @@ test('failed downloads report per-file errors, reject non-image responses and ne
     assert.match(timestamp, /2026/);
     assert.match(timestamp, /01:17 PM PHT/);
     assert.equal(subject.state.watermarkTimestamp('invalid'), '');
+  } finally { subject.dispose(); }
+});
+
+test('stable media URLs use the configured API prefix and opaque video routes retain their media type', () => {
+  const subject = page(async () => Response.json(emptyGallery));
+  try {
+    const post = { ...savedPost, media: [
+      { url: '/api/rca/media/?post_id=post-1&media_index=0', type: 'image' },
+      { url: '/buang_ka_eyy/api/rca/media/?post_id=post-1&media_index=1', type: 'video' },
+    ] };
+    assert.deepEqual(subject.state.postPhotos(post), [
+      'https://example.com/prefix/api/rca/media/?post_id=post-1&media_index=0',
+      'https://example.com/prefix/api/rca/media/?post_id=post-1&media_index=1',
+    ]);
+    assert.equal(subject.state.mediaIsVideo(post, 1), true);
+    const signed = 'https://storage.example.com/private.mp4?X-Amz-Signature=keep-me&X-Amz-Expires=300';
+    assert.equal(subject.state.postPhotos({ ...savedPost, photo_url: signed })[0], 'https://storage.example.com/private.mp4');
+    assert.equal(subject.state.postPhotos({ ...savedPost, is_public: false, photo_url: signed })[0], signed);
+  } finally { subject.dispose(); }
+});
+
+test('retry remounts only the failed media and refreshes hidden admin previews', async () => {
+  const subject = page(async () => Response.json(emptyGallery));
+  const post = { ...savedPost, moderation_status: 'approved', photo_urls: ['/one.jpg', '/two.mp4'] };
+  try {
+    const firstKey = subject.state.mediaElementKey(post, 0), secondKey = subject.state.mediaElementKey(post, 1);
+    subject.state.mediaErrors[subject.state.reactionKey(post, 1)] = true;
+    await subject.state.retryMedia(post, 1);
+    assert.equal(subject.state.mediaElementKey(post, 0), firstKey);
+    assert.notEqual(subject.state.mediaElementKey(post, 1), secondKey);
+    assert.equal(subject.state.mediaErrors[subject.state.reactionKey(post, 1)], undefined);
+    assert.equal(subject.calls.length, 0);
+    const hidden = { ...post, is_public: false };
+    subject.state.photoSettings.authorized = true;
+    subject.state.photoSettings.page = 2;
+    subject.state.photoSettings.loadReview = async page => {
+      assert.equal(page, 2);
+      subject.state.photoSettings.posts = [{ ...hidden, photo_urls: ['https://storage.example.com/new.jpg?Signature=fresh'] }];
+    };
+    await subject.state.retryMedia(hidden, 0);
+    assert.equal(subject.state.postPhotos(hidden)[0], 'https://storage.example.com/new.jpg?Signature=fresh');
   } finally { subject.dispose(); }
 });
