@@ -264,6 +264,8 @@ const formatApiError = (err, fallback) => {
 // Multi-select checkboxes & multi-delete state
 const selectedItemIds = ref([]);
 const bulkDeleting = ref(false);
+const selectedPreorderIds = ref([]);
+const bulkDeletingPreorders = ref(false);
 
 // Filters & Search
 const searchQuery = ref("");
@@ -383,6 +385,10 @@ const fetchPreOrders = async () => {
       preorders.value = res.orders;
       if (res.summary) preorderSummary.value = res.summary;
     }
+    const validPreorderIds = new Set(preorders.value.map((o) => o.id));
+    selectedPreorderIds.value = selectedPreorderIds.value.filter((id) =>
+      validPreorderIds.has(id)
+    );
   } catch (err) {
     console.error("Failed to fetch pre-orders:", err);
     const statusCode = err?.response?.status || err?.statusCode;
@@ -409,12 +415,18 @@ const updatePreOrderStatus = async (order, newStatus) => {
     });
     const label = newStatus.replace(/_/g, " ");
     if (res?.notification?.sent) {
-      successMsg.value = `Order ${order.order_code} marked as ${label}. Receipt email sent to ${order.customer_email} (BCC: calendar@lsu.edu.ph).`;
+      const msg = `Order ${order.order_code} marked as ${label}. Receipt email sent to ${order.customer_email}.`;
+      successMsg.value = msg;
+      showToast("success", msg, "Status & Email Updated");
     } else if (autoNotifyOnStatusChange.value && res?.notification?.error) {
+      const warnMsg = `Order ${order.order_code} updated to ${label}, but email failed: ${res.notification.error}`;
       successMsg.value = `Order ${order.order_code} updated to ${label}.`;
       errorMsg.value = `Status updated, but email notification failed: ${res.notification.error}`;
+      showToast("warning", warnMsg, "Status Updated (Email Failed)");
     } else {
-      successMsg.value = `Order ${order.order_code} marked as ${label}.`;
+      const msg = `Order ${order.order_code} marked as ${label}.`;
+      successMsg.value = msg;
+      showToast("success", msg, "Status Updated");
     }
     if (activeReceiptOrder.value?.id === order.id && res?.id) {
       activeReceiptOrder.value = res;
@@ -422,7 +434,9 @@ const updatePreOrderStatus = async (order, newStatus) => {
     await Promise.all([fetchPreOrders(), fetchInventory()]);
   } catch (err) {
     console.error("Failed to update pre-order status:", err);
-    errorMsg.value = err?.data?.error || "Could not update pre-order status.";
+    const errText = err?.data?.error || "Could not update pre-order status.";
+    errorMsg.value = errText;
+    showToast("error", errText, "Status Update Failed");
   }
 };
 
@@ -444,11 +458,13 @@ const sendPreOrderReceiptNotification = async (
     });
     const targetText =
       notifyCustomer && notifyAdmin
-        ? `${order.customer_email} (BCC: calendar@lsu.edu.ph)`
+        ? `${order.customer_email} (BCC: calendar@lsu.edu.ph, animorun@lsu.edu.ph)`
         : notifyCustomer
         ? order.customer_email
-        : "calendar@lsu.edu.ph";
-    successMsg.value = `Receipt notification (${order.status_display || order.status}) sent to ${targetText}.`;
+        : "calendar@lsu.edu.ph, animorun@lsu.edu.ph";
+    const msg = `Receipt notification (${order.status_display || order.status}) sent to ${targetText}.`;
+    successMsg.value = msg;
+    showToast("success", msg, "Receipt Sent");
     if (res?.order && activeReceiptOrder.value?.id === order.id) {
       activeReceiptOrder.value = res.order;
     }
@@ -462,6 +478,7 @@ const sendPreOrderReceiptNotification = async (
     console.error("Failed to send receipt notification:", serverMsg, err?.data || err);
     errorMsg.value = serverMsg;
     preorderActionErrorMsg.value = serverMsg;
+    showToast("error", serverMsg, "Notification Failed");
     if (err?.data?.order && activeReceiptOrder.value?.id === order.id) {
       activeReceiptOrder.value = err.data.order;
     }
@@ -469,6 +486,113 @@ const sendPreOrderReceiptNotification = async (
   } finally {
     notifyingOrderId.value = null;
   }
+};
+
+// Pre-orders multi-selection & multi-delete helpers (v-if Confirmation Modal + Toaster)
+const allPreordersSelected = computed(() => {
+  if (preorders.value.length === 0) return false;
+  return preorders.value.every((order) => selectedPreorderIds.value.includes(order.id));
+});
+
+const somePreordersSelected = computed(() => {
+  if (preorders.value.length === 0 || allPreordersSelected.value) return false;
+  return preorders.value.some((order) => selectedPreorderIds.value.includes(order.id));
+});
+
+const toggleSelectAllPreorders = (checked) => {
+  const visibleIds = preorders.value.map((order) => order.id);
+  if (checked) {
+    selectedPreorderIds.value = Array.from(
+      new Set([...selectedPreorderIds.value, ...visibleIds])
+    );
+  } else {
+    const visibleSet = new Set(visibleIds);
+    selectedPreorderIds.value = selectedPreorderIds.value.filter(
+      (id) => !visibleSet.has(id)
+    );
+  }
+};
+
+const togglePreorderSelection = (orderId) => {
+  if (selectedPreorderIds.value.includes(orderId)) {
+    selectedPreorderIds.value = selectedPreorderIds.value.filter((id) => id !== orderId);
+  } else {
+    selectedPreorderIds.value = [...selectedPreorderIds.value, orderId];
+  }
+};
+
+const clearPreorderSelection = () => {
+  selectedPreorderIds.value = [];
+};
+
+const confirmDeleteSelectedPreorders = () => {
+  const count = selectedPreorderIds.value.length;
+  if (count === 0) return;
+
+  const selectedCodes = preorders.value
+    .filter((o) => selectedPreorderIds.value.includes(o.id))
+    .map((o) => o.order_code)
+    .slice(0, 4);
+  const moreCount = count - selectedCodes.length;
+  const previewText =
+    selectedCodes.length > 0
+      ? `${selectedCodes.join(", ")}${moreCount > 0 ? `, and ${moreCount} more` : ""}`
+      : `${count} selected pre-order(s)`;
+
+  openConfirmModal({
+    title: `Delete ${count} Pre-Order${count === 1 ? "" : "s"}?`,
+    message: `Are you sure you want to delete ${previewText}? Deducted stock from non-cancelled orders will be restored automatically. This cannot be undone.`,
+    confirmLabel: `Delete ${count} Order${count === 1 ? "" : "s"}`,
+    tone: "danger",
+    onConfirm: async () => {
+      bulkDeletingPreorders.value = true;
+      const targets = [...selectedPreorderIds.value];
+      try {
+        const results = await Promise.allSettled(
+          targets.map((id) =>
+            $fetch(`${endpoint}/api/animorun/preorders/${id}/`, {
+              method: "DELETE",
+            })
+          )
+        );
+        const deletedCount = results.filter((r) => r.status === "fulfilled").length;
+        const failedCount = targets.length - deletedCount;
+
+        if (
+          activeReceiptOrder.value &&
+          targets.includes(activeReceiptOrder.value.id)
+        ) {
+          activeReceiptOrder.value = null;
+        }
+        selectedPreorderIds.value = [];
+        await Promise.all([fetchPreOrders(), fetchInventory()]);
+
+        if (failedCount === 0) {
+          const msg = `Deleted ${deletedCount} pre-order${deletedCount === 1 ? "" : "s"} and restored any active reserved stock.`;
+          successMsg.value = msg;
+          showToast("success", msg, "Pre-Orders Deleted");
+          setTimeout(() => {
+            successMsg.value = "";
+          }, 3500);
+        } else {
+          showToast(
+            "warning",
+            `Deleted ${deletedCount} pre-order(s), but ${failedCount} could not be deleted.`,
+            "Partial Delete"
+          );
+        }
+      } catch (err) {
+        console.error("Pre-order bulk delete error:", err);
+        showToast(
+          "error",
+          formatApiError(err, "Failed to delete selected pre-orders."),
+          "Delete Failed"
+        );
+      } finally {
+        bulkDeletingPreorders.value = false;
+      }
+    },
+  });
 };
 
 const openReceiptModal = (order) => {
@@ -1044,9 +1168,6 @@ const formatMoney = (val) => {
           <i class="fa fa-boxes-stacked text-xl sm:text-2xl text-emerald-700 dark:text-emerald-400"></i>
           Animo Run Merchandise Inventory
         </h1>
-        <p class="text-xs sm:text-sm text-slate-500 dark:text-gray-400 mt-0.5">
-          Manage event shirts, finisher shirts, lanyards, medals, and pet merchandise.
-        </p>
       </div>
 
       <!-- Action Buttons -->
@@ -1874,14 +1995,14 @@ const formatMoney = (val) => {
           <label
             class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer select-none"
             :class="darkMode ? 'bg-gray-900 border-gray-700 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'"
-            title="Automatically email both buyer and admin (BCC: calendar@lsu.edu.ph) when status changes"
+            title="Automatically email both buyer and admin when status changes"
           >
             <input
               v-model="autoNotifyOnStatusChange"
               type="checkbox"
               class="accent-emerald-700 w-3.5 h-3.5 cursor-pointer"
             />
-            <span>Auto-notify Buyer &amp; BCC calendar@lsu.edu.ph</span>
+            <span>Auto-notify Buyer</span>
           </label>
 
           <select
@@ -1926,6 +2047,49 @@ const formatMoney = (val) => {
         </button>
       </div>
 
+      <!-- BULK SELECTION ACTION BAR (Pre-Orders) -->
+      <div
+        v-if="selectedPreorderIds.length > 0"
+        class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xs transition-all"
+        :class="
+          darkMode
+            ? 'bg-rose-950/40 border-rose-800/80 text-rose-100'
+            : 'bg-rose-50 border-rose-200 text-rose-900'
+        "
+      >
+        <div class="flex items-center gap-2.5 text-xs font-bold">
+          <span class="px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-black">
+            {{ selectedPreorderIds.length }}
+          </span>
+          <span>
+            pre-order{{ selectedPreorderIds.length === 1 ? "" : "s" }} selected
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors"
+            :class="
+              darkMode
+                ? 'border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            "
+            @click="clearPreorderSelection"
+          >
+            Clear Selection
+          </button>
+          <button
+            type="button"
+            :disabled="bulkDeletingPreorders"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 text-white cursor-pointer border-0 flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            @click="confirmDeleteSelectedPreorders"
+          >
+            <i :class="['fa', bulkDeletingPreorders ? 'fa-spinner fa-spin' : 'fa-trash']"></i>
+            <span>Delete Selected ({{ selectedPreorderIds.length }})</span>
+          </button>
+        </div>
+      </div>
+
       <div
         class="rounded-2xl border overflow-hidden shadow-xs"
         :class="darkMode ? 'bg-gray-800/90 border-gray-700' : 'bg-white border-slate-200'"
@@ -1960,6 +2124,16 @@ const formatMoney = (val) => {
                 class="border-b text-[11px] uppercase tracking-wider font-extrabold"
                 :class="darkMode ? 'bg-gray-900/70 border-gray-700 text-gray-300' : 'bg-slate-50 border-slate-200 text-slate-600'"
               >
+                <th class="py-3 px-3 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    :checked="allPreordersSelected"
+                    :indeterminate.prop="somePreordersSelected"
+                    aria-label="Select all visible pre-orders"
+                    class="w-4 h-4 rounded accent-emerald-700 cursor-pointer align-middle"
+                    @change="toggleSelectAllPreorders($event.target.checked)"
+                  />
+                </th>
                 <th class="py-3 px-4">Order Code</th>
                 <th class="py-3 px-4">Customer</th>
                 <th class="py-3 px-4">Items Ordered</th>
@@ -1970,7 +2144,27 @@ const formatMoney = (val) => {
               </tr>
             </thead>
             <tbody class="divide-y" :class="darkMode ? 'divide-gray-700' : 'divide-slate-100'">
-              <tr v-for="order in preorders" :key="order.id" class="hover:bg-slate-50/70 dark:hover:bg-gray-800/50">
+              <tr
+                v-for="order in preorders"
+                :key="order.id"
+                class="hover:bg-slate-50/70 dark:hover:bg-gray-800/50 transition-colors"
+                :class="
+                  selectedPreorderIds.includes(order.id)
+                    ? darkMode
+                      ? 'bg-emerald-950/30'
+                      : 'bg-emerald-50/60'
+                    : ''
+                "
+              >
+                <td class="py-3.5 px-3 text-center align-top">
+                  <input
+                    type="checkbox"
+                    :checked="selectedPreorderIds.includes(order.id)"
+                    :aria-label="`Select pre-order ${order.order_code}`"
+                    class="w-4 h-4 rounded accent-emerald-700 cursor-pointer mt-1"
+                    @change="togglePreorderSelection(order.id)"
+                  />
+                </td>
                 <td class="py-3.5 px-4 align-top font-mono font-black text-emerald-700 dark:text-emerald-400">
                   <div>{{ order.order_code }}</div>
                   <div class="text-[10px] font-normal text-slate-400 mt-0.5">
@@ -2053,7 +2247,7 @@ const formatMoney = (val) => {
                       :disabled="notifyingOrderId === order.id"
                       @click="sendPreOrderReceiptNotification(order, { notifyCustomer: true, notifyAdmin: true })"
                       class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer border-0 disabled:opacity-50"
-                      title="Send receipt notification email to buyer + BCC calendar@lsu.edu.ph"
+                      title="Send receipt"
                     >
                       <i :class="['fa mr-1', notifyingOrderId === order.id ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
                       <span>Notify</span>
@@ -2153,7 +2347,9 @@ const formatMoney = (val) => {
               </div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Buyer:</span><span class="font-bold text-right">{{ activeReceiptOrder.customer_name }}</span></div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Email (TO):</span><span class="font-bold text-right">{{ activeReceiptOrder.customer_email }}</span></div>
-              <div class="flex justify-between gap-2"><span class="text-slate-500">Admin (BCC):</span><span class="font-mono font-bold text-emerald-700 dark:text-emerald-400">calendar@lsu.edu.ph</span></div>
+
+              <div class="flex justify-between gap-2"><span class="text-slate-500">
+                Admin</span></div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Mobile:</span><span class="font-bold text-right">{{ activeReceiptOrder.customer_phone }}</span></div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Pickup:</span><span class="font-bold text-right">{{ activeReceiptOrder.claiming_preference }}</span></div>
               <div class="flex justify-between gap-2"><span class="text-slate-500">Payment:</span><span class="font-bold text-right">{{ activeReceiptOrder.payment_method }}</span></div>
@@ -2177,7 +2373,7 @@ const formatMoney = (val) => {
                 class="flex-1 py-2.5 px-4 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer border-0 flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <i :class="['fa', notifyingOrderId === activeReceiptOrder.id ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
-                <span>Send Receipt (Buyer + BCC calendar@lsu.edu.ph)</span>
+                <span>Send Receipt</span>
               </button>
 
               <button

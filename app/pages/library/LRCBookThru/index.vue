@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import { onMounted, onBeforeUnmount, ref, computed, watch } from "vue";
 import scheduleJSON from "./schedule.json";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import moment from "moment";
@@ -20,6 +20,14 @@ const books = ref([]);
 const searchForAvailableBooks = ref("");
 let highlightedDates = ref([]);
 const minDate = ref(new Date());
+const yearRange = computed(() => {
+  const currentYear = minDate.value.getFullYear();
+  const futureYears = (highlightedDates.value || [])
+    .map((d) => moment(d, ["MM-DD-YYYY", moment.ISO_8601], true).year())
+    .filter((y) => Number.isFinite(y) && y >= currentYear);
+  const maxYear = Math.max(currentYear + 1, ...futureYears);
+  return [currentYear, maxYear];
+});
 let currentHour = ref(moment().format("hh:mm A"));
 let limitCounter = ref(0);
 let allFieldsAreRequired = ref(false);
@@ -38,12 +46,14 @@ const toaster = ref({
   type: "success", // success, error, warning, info
 });
 
+let toasterTimer = null;
 const showToaster = (message, type = "success", duration = 4000) => {
+  if (toasterTimer) clearTimeout(toasterTimer);
   toaster.value.message = message;
   toaster.value.type = type;
   toaster.value.show = true;
 
-  setTimeout(() => {
+  toasterTimer = setTimeout(() => {
     toaster.value.show = false;
   }, duration);
 };
@@ -192,9 +202,27 @@ onBeforeUnmount(() => {
 let interval = null;
 
 const setDate = (value) => {
-  schedule.value.date = moment(value).format("MM-DD-YYYY");
+  schedule.value.date = value ? moment(value).format("MM-DD-YYYY") : "";
   updateAvailableTimeSlots();
 };
+
+const formattedSelectedDate = computed(() => {
+  if (!schedule.value.date) return "";
+  const parsed = moment(schedule.value.date, "MM-DD-YYYY", true);
+  return parsed.isValid() ? parsed.format("ddd, MMM D, YYYY") : schedule.value.date;
+});
+
+const availableSlotCount = computed(() => {
+  const slots = timeSelection.value?.[0]?.time || [];
+  return slots.filter((t) => isTimeAvailable(t)).length;
+});
+
+const isPickedTime = (t) =>
+  Boolean(
+    pickedTime.value &&
+      pickedTime.value._12_hour_format_from === t._12_hour_format_from &&
+      pickedTime.value._12_hour_format_to === t._12_hour_format_to
+  );
 
 const updateAvailableTimeSlots = () => {
   const today = moment().format("MM-DD-YYYY");
@@ -206,6 +234,7 @@ const updateAvailableTimeSlots = () => {
 
   if (!match) {
     schedule.value.time = [];
+    pickedTime.value = null;
     return;
   }
 
@@ -213,6 +242,7 @@ const updateAvailableTimeSlots = () => {
   if (!Array.isArray(match.time)) {
     console.warn("match.time is not an array:", match.time);
     schedule.value.time = [];
+    pickedTime.value = null;
     return;
   }
 
@@ -224,6 +254,10 @@ const updateAvailableTimeSlots = () => {
           return moment(t.range_from_time, "hh:mm A").isAfter(now);
         })
       : [...match.time];
+
+  if (pickedTime.value && !isTimeAvailable(pickedTime.value)) {
+    pickedTime.value = null;
+  }
 };
 
 // ✅ Improved search with debounce
@@ -522,16 +556,16 @@ const submitAppointmentToGmail = async () => {
     <transition name="fade">
       <div
         v-if="toaster.show"
-        class="fixed top-1/2 right-4 z-50 px-6 py-4 rounded-lg shadow-2xl text-white font-medium flex items-center gap-3 max-w-md animate-slide-in"
+        class="fixed top-5 right-5 z-[100] px-4 py-3.5 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-3 max-w-sm animate-slide-in"
         :class="{
-          'bg-green-600': toaster.type === 'success',
-          'bg-red-600': toaster.type === 'error',
-          'bg-blue-600': toaster.type === 'info',
-          'bg-yellow-600': toaster.type === 'warning',
+          'bg-emerald-900 border-emerald-700 text-white': toaster.type === 'success',
+          'bg-rose-700 border-rose-600 text-white': toaster.type === 'error',
+          'bg-slate-800 border-slate-700 text-white': toaster.type === 'info',
+          'bg-amber-600 border-amber-500 text-white': toaster.type === 'warning',
         }"
       >
         <i
-          class="fa text-xl"
+          class="fa text-base shrink-0"
           :class="{
             'fa-check-circle': toaster.type === 'success',
             'fa-exclamation-circle': toaster.type === 'error',
@@ -539,7 +573,15 @@ const submitAppointmentToGmail = async () => {
             'fa-exclamation-triangle': toaster.type === 'warning',
           }"
         ></i>
-        <span>{{ toaster.message }}</span>
+        <span class="flex-1 leading-snug">{{ toaster.message }}</span>
+        <button
+          type="button"
+          class="text-white/80 hover:text-white cursor-pointer border-0 bg-transparent p-0.5"
+          @click="toaster.show = false"
+          aria-label="Dismiss notification"
+        >
+          <i class="fa fa-times"></i>
+        </button>
       </div>
     </transition>
 
@@ -621,264 +663,316 @@ const submitAppointmentToGmail = async () => {
             </div>
             <div
               v-if="submissionForm"
-              class="text-xs lg:mb-5 bg-white lg:mt-5 shadow-xl rounded-xl"
+              class="text-xs lg:my-5 my-3 bg-white shadow-md rounded-xl border border-slate-200 overflow-hidden"
             >
-              <div class="">
+              <div>
+                <!-- La Salle Branded Card Header -->
                 <div
-                  class="bg-green-900 py-0.5 lg:mb-10 mb-4 text-base font-medium text-white text-center uppercase tracking-tight"
+                  class="bg-gradient-to-r from-[#064e3b] via-[#087830] to-[#0b5c28] px-5 py-3.5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b-2 border-[#f4ca16]"
                 >
-                  LRC Book Thru
-                </div>
-                <form v-on:submit.prevent="createBtn" class="px-3">
-                  <div class="lg:w-fit w-auto mx-auto lg:flex lg:gap-20">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-8 h-8 rounded-lg bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+                      <i class="fa fa-book-open text-sm text-[#f4ca16]"></i>
+                    </span>
                     <div>
-                      <div
-                        v-if="isLoading"
-                        class="flex justify-center items-center lg:py-10"
+                      <h2 class="text-sm sm:text-base font-extrabold uppercase tracking-wide leading-tight">
+                        LRC Book Thru Appointment
+                      </h2>
+                      <p class="text-[11px] text-emerald-100/90">
+                        Learning Resource Center · La Salle University Ozamiz
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    v-if="schedule.date || pickedTime"
+                    class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-semibold text-white w-fit"
+                  >
+                    <i class="fa fa-calendar-check text-[#f4ca16]"></i>
+                    <span>{{ formattedSelectedDate || 'Select date' }}</span>
+                    <span v-if="pickedTime" class="text-emerald-200">•</span>
+                    <span v-if="pickedTime">{{ pickedTime._12_hour_format_from }} – {{ pickedTime._12_hour_format_to }}</span>
+                  </div>
+                </div>
+
+                <form v-on:submit.prevent="createBtn" class="p-4 sm:p-5 space-y-5">
+                  <!-- COMPACT CALENDAR & TIME SLOT PICKER -->
+                  <div v-if="isLoading" class="flex justify-center items-center py-8">
+                    <div class="border border-slate-200 rounded-xl w-full max-w-md py-10 px-6 bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-600">
+                      <svg
+                        class="animate-spin h-7 w-7 text-[#087830]"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
                       >
-                        <div
-                          class="border w-[310px] h-[310px] shadow flex items-center space-y-2 text-gray-600"
-                        >
-                          <div class="flex w-fit mx-auto gap-x-5">
-                            <svg
-                              class="animate-spin h-6 w-6 text-blue-500"
-                              xmlns="http://www.w3.org/2000/svg"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                            >
-                              <circle
-                                class="opacity-25"
-                                cx="12"
-                                cy="12"
-                                r="10"
-                                stroke="currentColor"
-                                stroke-width="4"
-                              ></circle>
-                              <path
-                                class="opacity-75"
-                                fill="currentColor"
-                                d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 00-8 8h4z"
-                              />
-                            </svg>
-                            <p class="text-sm font-medium">
-                              Scanning available schedules ...
-                            </p>
-                          </div>
+                        <circle
+                          class="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          stroke-width="4"
+                        ></circle>
+                        <path
+                          class="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 00-8 8h4z"
+                        />
+                      </svg>
+                      <p class="text-xs font-semibold tracking-wide text-[#064e3b]">
+                        Scanning available LRC schedules...
+                      </p>
+                    </div>
+                  </div>
+
+                  <div v-else class="grid grid-cols-1 xl:grid-cols-[auto_1fr] gap-4 items-stretch">
+                    <!-- DATE CARD -->
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden flex flex-col">
+                      <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-2">
+                          <span class="w-5 h-5 rounded-full bg-[#087830] text-white text-[10px] font-bold flex items-center justify-center">
+                            1
+                          </span>
+                          <span class="font-bold text-xs text-[#064e3b] uppercase tracking-wider">
+                            Select Date
+                          </span>
+                        </div>
+                        <div class="flex items-center gap-2.5 text-[10px] text-slate-500 font-medium">
+                          <span class="inline-flex items-center gap-1">
+                            <span class="w-2 h-2 rounded-xs bg-[#087830] inline-block"></span> Open
+                          </span>
+                          <span class="inline-flex items-center gap-1">
+                            <span class="w-2 h-2 rounded-xs bg-slate-300 inline-block"></span> Closed
+                          </span>
                         </div>
                       </div>
-
-                      <div class="lg:w-fit mb-1" v-else>
-                        <div class="">
-                          <h1
-                            class="font-bold lasalle-green-text text-xs text-center capitalize mb-3"
-                          >
-                            Date
-                          </h1>
-                          <div class="mx-auto w-fit">
-                            <VueDatePicker
-                              v-model="schedule.date"
-                              inline
-                              :enable-time-picker="false"
-                              name="date"
-                              auto-apply
-                              :highlight="highlightedDates"
-                              @update:model-value="setDate(schedule.date)"
-                              :year-range="[2026, 2026]"
-                              :disabled-week-days="[0, 7]"
-                              week-start="0"
-                              :allowed-dates="highlightedDates"
-                              :min-date="minDate"
-                            />
-                          </div>
+                      <div class="p-3 flex-1 flex items-center justify-center bg-white">
+                        <div class="lsu-datepicker-wrap">
+                          <VueDatePicker
+                            v-model="schedule.date"
+                            inline
+                            :enable-time-picker="false"
+                            name="date"
+                            auto-apply
+                            :highlight="highlightedDates"
+                            @update:model-value="setDate(schedule.date)"
+                            :year-range="yearRange"
+                            :disabled-week-days="[0, 7]"
+                            week-start="0"
+                            :allowed-dates="highlightedDates"
+                            :min-date="minDate"
+                          />
                         </div>
                       </div>
                     </div>
-                    <!-- Time Section - Hidden while loading -->
-                    <div
-                      v-if="!isLoading"
-                      class="mx-auto shadow lg:h-fit lg:my-auto border rounded-sm my-3"
-                    >
-                      <h1
-                        class="border-b-2 border-green-900 text-center font-bold text-green-900 lg:whitespace-nowrap capitalize pt-3 pb-3 mb-3"
-                      >
-                        Time
-                      </h1>
-                      <div class="w-full rounded-md justify-center">
-                        <ul class="grid lg:grid-cols-3 grid-cols-2">
-                          <li
-                            class="flex items-center mb-3 font-semibold whitespace-nowrap w-fit justify-left lg:mx-7 mx-2.5 gap-x-2"
+
+                    <!-- TIME SLOT CARD -->
+                    <div class="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+                      <div class="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                          <span class="w-5 h-5 rounded-full bg-[#087830] text-white text-[10px] font-bold flex items-center justify-center">
+                            2
+                          </span>
+                          <span class="font-bold text-xs text-[#064e3b] uppercase tracking-wider">
+                            Select Time Slot
+                          </span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <span
+                            v-if="schedule.date"
+                            class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border"
+                            :class="
+                              availableSlotCount > 0
+                                ? 'bg-emerald-50 text-[#087830] border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            "
+                          >
+                            {{ formattedSelectedDate }} · {{ availableSlotCount }} available
+                          </span>
+                          <span
+                            v-else
+                            class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200"
+                          >
+                            Choose a highlighted date first
+                          </span>
+                        </div>
+                      </div>
+
+                      <div class="p-3.5 flex-1 flex flex-col justify-center">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          <label
                             v-for="(t, i) in timeSelection[0].time"
                             :key="i"
+                            :for="`slot-${i}`"
+                            class="relative flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border text-[11px] transition-all select-none whitespace-nowrap"
+                            :class="
+                              isPickedTime(t)
+                                ? 'bg-[#087830] text-white border-[#064e3b] shadow-sm ring-2 ring-emerald-600/25 font-bold cursor-pointer'
+                                : isTimeAvailable(t)
+                                ? 'bg-white text-slate-700 border-emerald-200 hover:border-[#087830] hover:bg-emerald-50/70 hover:text-[#064e3b] font-semibold cursor-pointer'
+                                : 'bg-slate-50 text-slate-400 border-slate-200/80 opacity-60 cursor-not-allowed font-normal'
+                            "
                           >
                             <input
                               type="radio"
                               name="time"
                               :value="t"
-                              class="mr-2 mt-0.5"
+                              class="sr-only"
                               v-model="pickedTime"
                               v-if="isTimeAvailable(t)"
-                              :id="i"
+                              :id="`slot-${i}`"
                               required
                             />
-
                             <input
                               type="radio"
-                              class="mr-2 mt-0.5"
+                              class="sr-only"
                               disabled
                               v-else
                             />
-
-                            <label
-                              :for="i"
-                              class="lg:text-xs text-[10px]"
+                            <i
+                              class="fa text-[10px] shrink-0"
                               :class="
-                                isTimeAvailable(t)
-                                  ? 'text-[#087830] font-bold'
-                                  : 'text-gray-400 font-light'
+                                isPickedTime(t)
+                                  ? 'fa-check-circle text-[#f4ca16]'
+                                  : isTimeAvailable(t)
+                                  ? 'fa-clock text-[#087830]'
+                                  : 'fa-ban text-slate-300'
                               "
-                            >
-                              {{ t._12_hour_format_from }} -
-                              {{ t._12_hour_format_to }}
-                            </label>
-                          </li>
-                        </ul>
+                            ></i>
+                            <span>
+                              {{ t._12_hour_format_from }} – {{ t._12_hour_format_to }}
+                            </span>
+                          </label>
+                        </div>
                       </div>
                     </div>
                   </div>
-                  <!-- {{ pickedTime }}
-            <div @click="updateSchedule">updateSchedule</div> -->
                   <!-- Borrower Category and Form Section - Hidden while loading -->
-                  <div v-if="!isLoading" class="lg:w-11/12 mx-auto lg:p-5">
-                    <div class="lg:flex gap-2 lg:mb-3 lg:mt-0 mt-3">
-                      <div class="flex lg:w-9/12 mx-auto gap-2">
-                        <div class="lg:w-fit w-full mx-auto lg:mb-0 mb-2">
-                          <label class="text-[10px] text-gray-800">
-                            Borrower Category
+                  <div v-if="!isLoading" class="space-y-4">
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <div class="flex items-center gap-2 mb-3 pb-2 border-b border-slate-200/80">
+                        <span class="w-5 h-5 rounded-full bg-[#087830] text-white text-[10px] font-bold flex items-center justify-center">
+                          3
+                        </span>
+                        <span class="font-bold text-xs text-[#064e3b] uppercase tracking-wider">
+                          Borrower Information
+                        </span>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        <div>
+                          <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Borrower Category <span class="text-rose-500">*</span>
                           </label>
                           <select
                             v-model="info.borrower_category"
                             name="borrower_category"
-                            class="shadow-lg pl-2 pr-3 pt-2 pb-[6.5px] w-full border-b-2 border-green-800 capitalize"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize cursor-pointer"
                             required
                             @change="borrowerCategoryLimit()"
                           >
                             <option value="" disabled selected hidden>
-                              Select Borrower Category
+                              Select Category
                             </option>
                             <option value="Faculty">Faculty</option>
                             <option value="Staff">Staff</option>
                             <option value="Student">Student</option>
-                            <!-- <option value="Visitor">Visitor</option> -->
                           </select>
                         </div>
-                        <div class="w-full lg:mb-0 mb-2" v-if="displayForm">
-                          <label class="text-[10px] text-gray-800">
-                            ID Number
+
+                        <div v-if="displayForm">
+                          <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                            ID Number <span class="text-rose-500">*</span>
                           </label>
                           <input
-                            class="shadow-lg px-2 py-2 text-xs w-full border-b-2 border-green-800 capitalize"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
                             v-model="info.id_number"
                             placeholder="ID Number"
                             type="text"
                             required
                           />
                         </div>
-                      </div>
-                      <div class="flex lg:w-full gap-2" v-if="displayForm">
-                        <div class="w-full lg:mb-0 mb-2">
-                          <label class="text-[10px] text-gray-800">
-                            First Name
+
+                        <div v-if="displayForm">
+                          <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                            First Name <span class="text-rose-500">*</span>
                           </label>
                           <input
-                            class="shadow-lg text-xs px-2 py-2 w-full border-b-2 border-green-800 capitalize"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
                             v-model="info.firstname"
-                            placeholder="first Name"
+                            placeholder="First Name"
                             type="text"
                             required
                           />
                         </div>
-                        <div class="w-full lg:mb-0 mb-2">
-                          <label class="text-[10px] text-gray-800">
-                            Last Name
+
+                        <div v-if="displayForm">
+                          <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Last Name <span class="text-rose-500">*</span>
                           </label>
                           <input
-                            class="shadow-lg text-xs px-2 py-2 w-full border-b-2 border-green-800 capitalize"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
                             v-model="info.lastname"
-                            placeholder="last Name"
+                            placeholder="Last Name"
                             type="text"
                             required
                           />
                         </div>
-                      </div>
-                      <div
-                        class="lg:w-10/12 w-full lg:mb-0 mb-2"
-                        v-if="displayForm"
-                      >
-                        <label class="text-[10px] text-gray-800"> Email </label>
-                        <input
-                          class="shadow-lg text-xs px-2 py-2 w-full border-b-2 border-green-800"
-                          v-model="info.email"
-                          placeholder="Email"
-                          type="email"
-                          required
-                        />
+
+                        <div v-if="displayForm">
+                          <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Email <span class="text-rose-500">*</span>
+                          </label>
+                          <input
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15"
+                            v-model="info.email"
+                            placeholder="name@lsu.edu.ph"
+                            type="email"
+                            required
+                          />
+                        </div>
                       </div>
                     </div>
-                    <!-- <div class="lg:flex gap-2 lg:mb-3"></div> -->
-                    <div
-                      class="lg:shadow lg:rounded-lg lg:px-2 lg:py-3 lg:mt-0 mt-5"
-                    >
-                      <div
-                        class="bg-green-50 border-l-4 border-green-600 p-4 mb-4 rounded-r-lg"
-                      >
-                        <div class="flex items-start">
-                          <i
-                            class="fa fa-info-circle text-green-600 text-xl mr-3 mt-1"
-                          ></i>
+                    <div class="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+                      <div class="bg-emerald-50/70 border border-emerald-200/80 border-l-4 border-l-[#087830] p-3.5 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="flex items-start gap-3">
+                          <i class="fa fa-info-circle text-[#087830] text-lg mt-0.5 shrink-0"></i>
                           <div>
-                            <p class="text-green-900 text-sm font-medium mb-1">
+                            <p class="text-[#064e3b] text-xs font-bold mb-0.5">
                               Search for Available Books
                             </p>
-                            <p class="text-green-800 text-xs">
-                              Open this link
+                            <p class="text-slate-600 text-xs">
+                              Open
                               <a
-                                class="font-bold underline hover:text-green-600 transition-colors"
+                                class="font-bold text-[#087830] underline hover:text-[#064e3b]"
                                 target="_blank"
                                 href="https://security.follettsoftware.com/aasp/service/sso/mmform/show"
                               >
                                 LSU EISI
                               </a>
-                              for the available resources or use the search
-                              below.
-                              <span class="block mt-1 italic text-green-700">
+                              for available resources or search below.
+                              <span v-if="!displayForm" class="italic text-emerald-700">
                                 (Please select borrower category first)
                               </span>
                             </p>
-                            <div
-                              v-if="limitCounter > 0"
-                              class="mt-2 flex items-center gap-2"
-                            >
-                              <span
-                                class="bg-green-600 text-white px-3 py-1 rounded-full text-xs font-semibold"
-                              >
-                                <i class="fa fa-book mr-1"></i>
-                                Book Limit Counter: {{ limitCounter }}
-                              </span>
-                            </div>
                           </div>
                         </div>
+                        <div v-if="limitCounter > 0" class="shrink-0">
+                          <span class="inline-flex items-center gap-1.5 bg-[#087830] text-white px-3 py-1 rounded-full text-[11px] font-bold shadow-xs">
+                            <i class="fa fa-book text-[#f4ca16]"></i>
+                            Remaining Limit: {{ limitCounter }}
+                          </span>
+                        </div>
                       </div>
-                      <div v-if="limitCounter > 0">
-                        <div class="lg:w-8/12 mx-auto lg:my-5">
+                      <div v-if="limitCounter > 0" class="space-y-3">
+                        <div class="lg:w-9/12 mx-auto">
                           <div
-                            class="flex shadow-lg rounded-lg overflow-hidden border-2 border-green-800"
+                            class="flex shadow-xs rounded-xl overflow-hidden border border-[#087830] bg-white focus-within:ring-2 focus-within:ring-emerald-700/20"
                           >
                             <div class="relative flex-1">
                               <input
                                 v-model="searchForAvailableBooks"
                                 placeholder="Search by title, author, or call number..."
-                                class="text-sm text-green-900 px-4 py-3 w-full focus:outline-none focus:ring-2 focus:ring-green-600"
-                                @keyup.enter="listAvailableBooksBtn"
+                                class="text-xs text-slate-800 px-3.5 py-2.5 w-full focus:outline-none"
+                                @keyup.enter.prevent="listAvailableBooksBtn"
                               />
                               <i
                                 v-if="searchForAvailableBooks"
@@ -886,29 +980,27 @@ const submitAppointmentToGmail = async () => {
                                   searchForAvailableBooks = '';
                                   filterSearchBooks = [];
                                 "
-                                class="fa fa-times absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                                class="fa fa-times absolute right-3 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                               ></i>
                             </div>
                             <button
+                              type="button"
                               @click="listAvailableBooksBtn"
-                              class="bg-green-800 hover:bg-green-700 text-white px-6 transition-colors duration-200 flex items-center gap-2"
+                              class="bg-[#087830] hover:bg-[#064e3b] text-white px-5 transition-colors cursor-pointer border-0 flex items-center gap-1.5 text-xs font-bold"
                             >
-                              <i class="fa fa-search text-lg"></i>
-                              <span class="hidden lg:inline font-medium"
-                                >Search</span
-                              >
+                              <i class="fa fa-search"></i>
+                              <span class="hidden lg:inline">Search</span>
                             </button>
                           </div>
                           <p
-                            class="text-xs text-gray-600 mt-2 text-center italic"
+                            class="text-[11px] text-slate-500 mt-1.5 text-center italic"
                           >
-                            <i class="fa fa-info-circle mr-1"></i>
-                            Search automatically as you type (minimum 2
-                            characters)
+                            <i class="fa fa-info-circle mr-1 text-[#087830]"></i>
+                            Search automatically as you type (minimum 2 characters)
                           </p>
                         </div>
                         <div
-                          class="lg:mb-10 mb-3 lg:bg-white bg-green-50 lg:text-black text-gray-800 shadow-xl rounded-lg overflow-hidden"
+                          class="bg-white text-slate-800 border border-slate-200 rounded-xl overflow-hidden shadow-xs"
                         >
                           <div class="appointment-lists mx-auto text-xs">
                             <div class="">
@@ -1068,107 +1160,93 @@ const submitAppointmentToGmail = async () => {
                         </div>
                       </div>
                       <div
-                        class="shadow-xl p-4 lg:border-0 border-t bg-gradient-to-br from-green-50 to-white rounded-lg"
+                        class="p-4 border border-slate-200 bg-slate-50/50 rounded-xl"
                         v-if="info.books.length > 0"
                       >
                         <div
-                          class="bg-green-800 text-white rounded-lg p-3 mb-4"
+                          class="bg-[#064e3b] text-white rounded-lg px-4 py-2.5 mb-3 flex items-center justify-between"
                         >
-                          <p
-                            class="text-center font-bold flex items-center justify-center gap-2"
-                          >
-                            <i class="fa fa-list-alt"></i>
+                          <p class="font-bold flex items-center gap-2 text-xs uppercase tracking-wider">
+                            <i class="fa fa-list-alt text-[#f4ca16]"></i>
                             Final List of Books to be Borrowed
-                            <span
-                              class="bg-white text-green-800 px-2 py-0.5 rounded-full text-xs ml-2"
-                            >
-                              {{ info.books.length }}
-                              {{ info.books.length === 1 ? "book" : "books" }}
-                            </span>
                           </p>
-                        </div>
-                        <div
-                          class="lg:flex lg:shadow-lg lg:p-5 gap-2 mb-4 relative bg-white rounded-lg border-l-4 border-green-600 hover:shadow-xl transition-shadow duration-200"
-                          v-for="(b, i) in info.books"
-                          :key="i"
-                        >
-                          <div class="flex items-center">
-                            <div
-                              class="mr-2 lg:hidden block mt-1 text-gray-600 font-medium"
-                            >
-                              Book
-                            </div>
-                            <div
-                              class="flex items-center lg:mr-3 mt-3 font-bold justify-center bg-gradient-to-br from-green-800 to-green-700 text-white rounded-full h-10 w-10 shadow-md text-sm mb-2"
-                            >
-                              {{ i + 1 }}
-                            </div>
-                          </div>
-                          <div class="w-full lg:mb-0 mb-2">
-                            <label class="text-[10px] text-gray-800">
-                              Book Title
-                            </label>
-                            <input
-                              class="shadow-lg px-2 py-2 text-xs w-full border-b-2 border-[#225c21] capitalize"
-                              v-model="b.book_title"
-                              placeholder="book title"
-                              type="text"
-                              required
-                            />
-                          </div>
-                          <div class="lg:w-6/12 lg:mb-0 mb-2">
-                            <label class="text-[10px] text-gray-800">
-                              Book Author
-                            </label>
-                            <input
-                              class="shadow-lg px-2 py-2 text-xs w-full border-b-2 border-[#225c21] capitalize"
-                              v-model="b.book_author"
-                              placeholder="book author"
-                              type="text"
-                              required
-                            />
-                          </div>
-                          <div class="lg:w-4/12 lg:mb-0 mb-2">
-                            <label class="text-[10px] text-gray-800">
-                              Book Call Number
-                            </label>
-                            <input
-                              class="shadow-lg px-2 py-2 text-xs w-full border-b-2 border-[#225c21] capitalize"
-                              v-model="b.book_call_number"
-                              placeholder="book call number"
-                              type="text"
-                              required
-                            />
-                          </div>
-                          <!-- Remove Button -->
-                          <div
-                            class="flex items-center lg:static absolute top-3 right-3"
+                          <span
+                            class="bg-white text-[#064e3b] px-2.5 py-0.5 rounded-full text-[11px] font-bold"
                           >
-                            <div
-                              class="mr-2 lg:hidden block text-gray-600 font-medium"
-                            >
-                              Remove
+                            {{ info.books.length }}
+                            {{ info.books.length === 1 ? "book" : "books" }}
+                          </span>
+                        </div>
+                        <div class="space-y-2.5">
+                          <div
+                            class="grid grid-cols-1 lg:grid-cols-[auto_1.4fr_1fr_0.8fr_auto] items-end gap-2.5 p-3 relative bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#087830] shadow-xs"
+                            v-for="(b, i) in info.books"
+                            :key="i"
+                          >
+                            <div class="flex items-center gap-2 self-center">
+                              <div
+                                class="flex items-center justify-center bg-[#087830] text-white rounded-full h-7 w-7 font-bold text-xs shrink-0"
+                              >
+                                {{ i + 1 }}
+                              </div>
+                              <span class="lg:hidden text-xs font-semibold text-slate-600">Book #{{ i + 1 }}</span>
                             </div>
-                            <button
-                              class="flex items-center lg:ml-5 lg:mt-5 justify-center hover:bg-red-600 bg-red-500 border-2 border-red-500 hover:border-red-600 text-white rounded-full h-9 w-9 shadow-md hover:shadow-lg transition-all duration-200 transform hover:scale-110"
-                              @click="removeRow(b)"
-                              title="Remove this book"
-                            >
-                              <i class="fa fa-trash text-sm"></i>
-                            </button>
+                            <div>
+                              <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Book Title
+                              </label>
+                              <input
+                                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
+                                v-model="b.book_title"
+                                placeholder="Book Title"
+                                type="text"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Book Author
+                              </label>
+                              <input
+                                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
+                                v-model="b.book_author"
+                                placeholder="Book Author"
+                                type="text"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Call Number
+                              </label>
+                              <input
+                                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 outline-none focus:border-[#087830] focus:ring-2 focus:ring-emerald-700/15 capitalize"
+                                v-model="b.book_call_number"
+                                placeholder="Call Number"
+                                type="text"
+                                required
+                              />
+                            </div>
+                            <div class="flex justify-end lg:self-end">
+                              <button
+                                type="button"
+                                class="flex items-center justify-center bg-rose-50 hover:bg-rose-600 border border-rose-200 hover:border-rose-600 text-rose-600 hover:text-white rounded-lg h-8 w-8 transition-colors cursor-pointer"
+                                @click="removeRow(b)"
+                                title="Remove this book"
+                              >
+                                <i class="fa fa-trash text-xs"></i>
+                              </button>
+                            </div>
                           </div>
                         </div>
                         <!-- Add Book Button -->
-                        <div
-                          class="lg:w-10/12 lg:mx-auto"
-                          v-if="limitCounter > 0"
-                        >
+                        <div class="mt-3" v-if="limitCounter > 0">
                           <button
                             type="button"
-                            class="hover:text-[#f4ca16] border-2 border-[#f4ca16] text-white cursor-pointer w-fit mb-3 hover:bg-white bg-[#f4ca16] font-bold uppercase text-xs rounded-md px-4 py-2.5 text-center lg:-ml-2 transition-all duration-200 transform hover:scale-105 shadow-md hover:shadow-lg flex items-center gap-2"
+                            class="bg-[#f4ca16] hover:bg-amber-400 text-[#064e3b] border border-amber-400 cursor-pointer font-extrabold uppercase text-[11px] rounded-lg px-4 py-2 transition-colors shadow-xs flex items-center gap-1.5"
                             @click="addManualBook"
                           >
-                            <i class="fa fa-plus-circle"></i> Add Book
+                            <i class="fa fa-plus-circle"></i> Add Another Book
                           </button>
                         </div>
                       </div>
@@ -1177,7 +1255,7 @@ const submitAppointmentToGmail = async () => {
                     <transition name="fade">
                       <div
                         v-if="allFieldsAreRequired"
-                        class="text-white w-full bg-red-600 text-sm px-4 py-3 rounded-lg text-center shadow-lg flex items-center justify-center gap-2 animate-pulse"
+                        class="text-white w-full bg-rose-600 text-xs font-semibold px-4 py-3 rounded-lg text-center shadow-sm flex items-center justify-center gap-2"
                       >
                         <i class="fa fa-exclamation-triangle"></i>
                         Date, Time, and all fields are required!
@@ -1186,21 +1264,21 @@ const submitAppointmentToGmail = async () => {
 
                     <!-- Submit Button -->
                     <div
-                      class="mt-6 mb-3 w-fit lg:mx-auto mx-auto"
+                      class="pt-1 flex justify-center"
                       v-if="info.books.length > 0"
                     >
                       <button
                         type="submit"
                         :disabled="isSubmitting"
-                        class="group relative overflow-hidden bg-gradient-to-r from-green-800 to-green-700 hover:from-green-700 hover:to-green-600 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed text-white uppercase text-sm rounded-lg px-8 py-3 font-bold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-105 disabled:hover:scale-100 flex items-center gap-2 min-w-[220px] justify-center"
+                        class="group relative overflow-hidden bg-[#087830] hover:bg-[#064e3b] disabled:bg-slate-400 disabled:cursor-not-allowed text-white uppercase text-xs tracking-wider rounded-xl px-8 py-3 font-extrabold shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center gap-2 min-w-[230px] justify-center border-0"
                       >
                         <i
                           v-if="!isSubmitting"
-                          class="fa fa-paper-plane group-hover:translate-x-1 transition-transform duration-300"
+                          class="fa fa-paper-plane text-[#f4ca16] group-hover:translate-x-0.5 transition-transform"
                         ></i>
                         <svg
                           v-else
-                          class="animate-spin h-5 w-5 text-white"
+                          class="animate-spin h-4 w-4 text-white"
                           xmlns="http://www.w3.org/2000/svg"
                           fill="none"
                           viewBox="0 0 24 24"
@@ -1220,10 +1298,6 @@ const submitAppointmentToGmail = async () => {
                           ></path>
                         </svg>
                         <span>{{ isSubmitting ? 'Submitting...' : 'Submit Appointment' }}</span>
-                        <span
-                          v-if="!isSubmitting"
-                          class="absolute inset-0 bg-white opacity-0 group-hover:opacity-10 transition-opacity duration-300"
-                        ></span>
                       </button>
                     </div>
                   </div>
@@ -1256,9 +1330,93 @@ input[type="radio"]:disabled {
 }
 
 input[type="radio"] {
-  color: #005715;
+  color: #087830;
   outline: none;
   box-shadow: none;
+}
+
+.lsu-datepicker-wrap :deep(.dp__main) {
+  font-family: inherit;
+  --dp-cell-size: 46px;
+  --dp-cell-padding: 6px;
+  --dp-menu-min-width: 344px;
+  --dp-font-size: 0.92rem;
+}
+
+.lsu-datepicker-wrap :deep(.dp__theme_light) {
+  --dp-primary-color: #064e3b;
+  --dp-primary-text-color: #ffffff;
+  --dp-secondary-color: #64748b;
+  --dp-border-color: #e2e8f0;
+  --dp-menu-border-color: transparent;
+  --dp-hover-color: #d1fae5;
+  --dp-hover-text-color: #064e3b;
+  --dp-highlight-color: #087830;
+  --dp-disabled-color: #f8fafc;
+  --dp-disabled-color-text: #94a3b8;
+  --dp-icon-color: #334155;
+}
+
+.lsu-datepicker-wrap :deep(.dp__menu) {
+  border: 0;
+  box-shadow: none;
+  padding: 2px 4px;
+}
+
+.lsu-datepicker-wrap :deep(.dp__month_year_row) {
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #064e3b;
+}
+
+.lsu-datepicker-wrap :deep(.dp__calendar_header_item) {
+  font-size: 12px;
+  font-weight: 800;
+  color: #475569;
+  text-transform: uppercase;
+  height: 36px;
+}
+
+.lsu-datepicker-wrap :deep(.dp__calendar_item) {
+  padding: 2px;
+}
+
+.lsu-datepicker-wrap :deep(.dp__cell_inner) {
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.lsu-datepicker-wrap :deep(.dp__cell_disabled) {
+  color: #94a3b8 !important;
+  background-color: #f8fafc;
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.lsu-datepicker-wrap :deep(.dp__cell_offset) {
+  color: #cbd5e1 !important;
+  background-color: transparent;
+}
+
+.lsu-datepicker-wrap :deep(.dp__cell_highlight) {
+  background-color: #087830;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.lsu-datepicker-wrap :deep(.dp__cell_highlight:hover) {
+  background-color: #065f46;
+  color: #ffffff;
+}
+
+.lsu-datepicker-wrap :deep(.dp__active_date) {
+  background-color: #064e3b;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: 0 0 0 2.5px #f4ca16;
 }
 
 /* Toaster Animations */
