@@ -1150,7 +1150,7 @@ onUnmounted(() => {
               <img :src="agentAvatar" alt="Agent" class="w-full h-full object-cover" />
             </div>
             <div class="text-base font-black text-slate-800 text-center">
-              {{ messages.length > 0 ? 'Update Contact Information' : 'Welcome to LSU Animo AI!' }}
+              {{ messages.length > 0 ? 'Update Contact Information' : 'Welcome to Animo Chat!' }}
             </div>
             <p class="text-xs text-slate-600 text-center max-w-xs m-0">
               {{ messages.length > 0 ? 'Update your name and email so our team can follow up.' : 'Before we start, may we know who we\'re talking to? (Optional)' }}
@@ -1225,7 +1225,7 @@ onUnmounted(() => {
               <div
                 v-if="msg.sender !== 'user'"
                 class="w-8 h-8 rounded-full overflow-hidden border border-slate-200 flex-shrink-0 shadow-sm"
-                :title="msg.sender === 'human' ? 'LSU Support Team' : 'LSU Animo AI'"
+                :title="msg.sender === 'human' ? 'LSU Animo Chat AI' : 'LSU Animo AI'"
               >
                 <img
                   v-if="msg.sender === 'bot'"
@@ -1250,7 +1250,7 @@ onUnmounted(() => {
                 <!-- Staff badge -->
                 <div v-if="msg.sender === 'human'" class="text-[10px] font-bold text-emerald-700 mb-1 flex items-center gap-1 border-b border-emerald-100 pb-0.5">
                   <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
-                  LSU Support Staff
+                  LSU Animo Chat AI
                 </div>
 
                 <!-- Typing indicator -->

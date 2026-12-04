@@ -9,7 +9,8 @@ const config = useRuntimeConfig()
 const endpoint = config.public.apiUrl
 
 // ─── TABS ─────────────────────────────────────────────────────────────
-const activeTab = ref('sessions') // 'sessions' | 'faqs' | 'stats'
+const activeTab = ref('sessions') // 'sessions' | 'replied' | 'resolved' | 'faqs' | 'stats'
+const isSessionTab = computed(() => ['sessions', 'replied', 'resolved'].includes(activeTab.value))
 
 // ─── STATS ────────────────────────────────────────────────────────────
 const stats = ref(null)
@@ -113,36 +114,78 @@ const bulkDeletingSessions = ref(false)
 const detailSession = ref(null)
 const detailLoading = ref(false)
 const showDetail = ref(false)
+let detailRequestId = 0
+let sessionsRequestId = 0
+let sessionMutationVersion = 0
 
-const fetchSessions = async () => {
-  sessionsLoading.value = true
-  sessionsError.value = ''
+const fetchSessions = async ({ silent = false } = {}) => {
+  const requestId = ++sessionsRequestId
+  const mutationVersion = sessionMutationVersion
+  if (!silent) {
+    sessionsLoading.value = true
+    sessionsError.value = ''
+  }
   try {
     let url = `${endpoint}/api/lsuanimoaichat/admin/sessions/`
     const params = []
     if (escalatedFilter.value !== '') params.push(`escalated=${escalatedFilter.value}`)
     if (sessionSearch.value.trim()) params.push(`search=${encodeURIComponent(sessionSearch.value.trim())}`)
     if (params.length) url += '?' + params.join('&')
-    sessions.value = await $fetch(url)
-  } catch { sessionsError.value = 'Failed to load sessions.' }
-  finally { sessionsLoading.value = false }
+    const result = await $fetch(url)
+    if (requestId === sessionsRequestId && mutationVersion === sessionMutationVersion) {
+      sessions.value = result
+      sessionsError.value = ''
+    }
+  } catch {
+    if (!silent && requestId === sessionsRequestId) sessionsError.value = 'Failed to load sessions.'
+  } finally {
+    if (requestId === sessionsRequestId) sessionsLoading.value = false
+  }
 }
 
-const filteredSessions = computed(() => sessions.value)
+const workflowStatus = (session) => session.is_resolved ? 'resolved' : (session.workflow_status || 'open')
+const repliedSessions = computed(() => sessions.value.filter(s => workflowStatus(s) === 'replied'))
+const resolvedSessions = computed(() => sessions.value.filter(s => workflowStatus(s) === 'resolved'))
+const filteredSessions = computed(() => {
+  if (activeTab.value === 'replied') {
+    return [...repliedSessions.value].sort((a, b) =>
+      (Date.parse(b.last_support_reply_at) || 0) - (Date.parse(a.last_support_reply_at) || 0) || b.id - a.id)
+  }
+  if (activeTab.value === 'resolved') {
+    return [...resolvedSessions.value].sort((a, b) =>
+      (Date.parse(b.resolved_at) || 0) - (Date.parse(a.resolved_at) || 0) || b.id - a.id)
+  }
+  return [...sessions.value].sort((a, b) =>
+    (Date.parse(b.last_activity) || 0) - (Date.parse(a.last_activity) || 0) || b.id - a.id)
+})
 const totalSessionPages = computed(() => Math.max(1, Math.ceil(filteredSessions.value.length / sessionPageSize.value)))
 const paginatedSessions = computed(() => {
   const s = (sessionPage.value - 1) * sessionPageSize.value
   return filteredSessions.value.slice(s, s + sessionPageSize.value)
 })
 const goSessionPage = (n) => { sessionPage.value = Math.min(Math.max(1, n), totalSessionPages.value) }
+watch(totalSessionPages, () => goSessionPage(sessionPage.value))
+watch(filteredSessions, (visible) => {
+  const visibleIds = new Set(visible.map(session => session.id))
+  selectedSessionIds.value = selectedSessionIds.value.filter(id => visibleIds.has(id))
+})
 
 const openDetail = async (session) => {
+  const requestId = ++detailRequestId
+  if (detailSession.value?.id !== session.id) {
+    detailSession.value = null
+    adminReplyText.value = ''
+  }
   detailLoading.value = true
   showDetail.value = true
   try {
-    detailSession.value = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${session.id}/`)
-  } catch { detailSession.value = null }
-  finally { detailLoading.value = false }
+    const detail = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${session.id}/`)
+    if (requestId === detailRequestId && showDetail.value) detailSession.value = detail
+  } catch {
+    if (requestId === detailRequestId) detailSession.value = null
+  } finally {
+    if (requestId === detailRequestId) detailLoading.value = false
+  }
 }
 
 const deleteSession = async (s) => {
@@ -335,20 +378,105 @@ const toggleFaqActive = async (faq) => {
 // ─── ADMIN REPLY & REAL-TIME FETCH ──────────────────────────────────
 const adminReplyText = ref('')
 const replying = ref(false)
+const resolutionSaving = ref(false)
 let adminPollTimer = null
+const replyInput = ref(null)
+const suggestedReply = ref('')
+const suggestionLoading = ref(false)
+const suggestionError = ref('')
+let suggestionController = null
+let suggestionRequestId = 0
+
+// Bot acknowledgements do not count as a staff response to the visitor.
+const suggestionTarget = computed(() => {
+  if (!showDetail.value || detailLoading.value || !isSessionTab.value || detailSession.value?.is_resolved) return null
+  const session = detailSession.value
+  const latest = [...(session?.messages || [])].reverse().find(msg => msg.sender === 'user' || msg.sender === 'human')
+  return latest?.sender === 'user' ? { sessionId: session.id, messageId: latest.id } : null
+})
+const suggestionKey = computed(() => {
+  const target = suggestionTarget.value
+  return target ? `${target.sessionId}:${target.messageId}` : ''
+})
+
+const fetchSuggestedReply = async () => {
+  const requestId = ++suggestionRequestId
+  suggestionController?.abort()
+  suggestionController = null
+  suggestedReply.value = ''
+  suggestionError.value = ''
+  suggestionLoading.value = false
+  const target = suggestionTarget.value
+  if (!target) return
+  const key = suggestionKey.value
+  const controller = new AbortController()
+  suggestionController = controller
+  suggestionLoading.value = true
+  try {
+    const result = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${target.sessionId}/suggested-reply/`, {
+      method: 'POST', signal: controller.signal, timeout: 30000, retry: 0,
+    })
+    if (requestId !== suggestionRequestId || key !== suggestionKey.value) return
+    if (result.for_user_message_id !== target.messageId || !result.reply?.trim()) {
+      suggestionError.value = 'The conversation changed. Refresh the session to get an updated suggestion.'
+      return
+    }
+    suggestedReply.value = result.reply.trim()
+  } catch {
+    if (requestId === suggestionRequestId && key === suggestionKey.value && !controller.signal.aborted) {
+      suggestionError.value = 'Could not load a suggested reply. Try again or type your reply below.'
+    }
+  } finally {
+    if (requestId === suggestionRequestId) {
+      suggestionLoading.value = false
+      suggestionController = null
+    }
+  }
+}
+
+watch(suggestionKey, fetchSuggestedReply)
+
+const useSuggestedReply = async () => {
+  if (!suggestedReply.value || !suggestionTarget.value || replying.value || resolutionSaving.value) return
+  if (adminReplyText.value.trim() && adminReplyText.value !== suggestedReply.value) {
+    const targetKey = suggestionKey.value
+    const confirmed = await showConfirm('Replace your current draft with the suggested reply?', {
+      title: 'Replace Draft', confirmText: 'Use reply', type: 'info',
+    })
+    if (!confirmed || targetKey !== suggestionKey.value) return
+  }
+  adminReplyText.value = suggestedReply.value
+  await nextTick()
+  replyInput.value?.focus()
+}
 
 const sendAdminReply = async () => {
-  const text = adminReplyText.value.trim()
-  if (!text || !detailSession.value || replying.value) return
+  const draft = adminReplyText.value
+  const text = draft.trim()
+  if (!text || !detailSession.value || replying.value || resolutionSaving.value || detailSession.value.is_resolved) return
+  const sessionId = detailSession.value.id
+  sessionMutationVersion++
   replying.value = true
   try {
-    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${detailSession.value.id}/reply/`, {
+    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${sessionId}/reply/`, {
       method: 'POST',
       body: { message: text },
     })
-    if (!detailSession.value.messages) detailSession.value.messages = []
-    detailSession.value.messages.push(res)
-    adminReplyText.value = ''
+    if (detailSession.value?.id === sessionId) {
+      if (!detailSession.value.messages) detailSession.value.messages = []
+      detailSession.value.messages.push(res)
+      detailSession.value.workflow_status = 'replied'
+      detailSession.value.is_resolved = false
+      detailSession.value.resolved_at = null
+      if (adminReplyText.value === draft) adminReplyText.value = ''
+    }
+    const listed = sessions.value.find(s => s.id === sessionId)
+    if (listed) Object.assign(listed, {
+      workflow_status: 'replied', is_resolved: false, resolved_at: null,
+      last_support_reply_at: res.created_at, last_activity: res.created_at,
+      last_message: res.message, message_count: (listed.message_count || 0) + 1,
+    })
+    fetchSessions({ silent: true })
     fetchStats()
     showToast('Reply sent successfully.', 'success')
   } catch {
@@ -358,21 +486,49 @@ const sendAdminReply = async () => {
   }
 }
 
-const pollAdminData = async () => {
-  if (activeTab.value === 'sessions' && !sessionsLoading.value && !bulkDeletingSessions.value) {
-    try {
-      let url = `${endpoint}/api/lsuanimoaichat/admin/sessions/`
-      const params = []
-      if (escalatedFilter.value !== '') params.push(`escalated=${escalatedFilter.value}`)
-      if (sessionSearch.value.trim()) params.push(`search=${encodeURIComponent(sessionSearch.value.trim())}`)
-      if (params.length) url += '?' + params.join('&')
-      sessions.value = await $fetch(url)
-    } catch {}
+const setSessionResolved = async (resolved) => {
+  if (!detailSession.value || resolutionSaving.value || replying.value || detailLoading.value) return
+  if (resolved && adminReplyText.value.trim()) {
+    showToast('Send or clear your draft before marking this chat resolved.', 'warning')
+    return
+  }
+  const sessionId = detailSession.value.id
+  sessionMutationVersion++
+  resolutionSaving.value = true
+  try {
+    const updated = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${sessionId}/resolution/`, {
+      method: 'PATCH', body: { is_resolved: resolved },
+    })
+    if (detailSession.value?.id === sessionId) detailSession.value = updated
+    const listed = sessions.value.find(s => s.id === sessionId)
+    if (listed) Object.assign(listed, {
+      is_resolved: updated.is_resolved, resolved_at: updated.resolved_at,
+      workflow_status: updated.workflow_status, last_activity: updated.last_activity,
+    })
+    fetchSessions({ silent: true })
+    fetchStats()
+    showToast(resolved ? 'Chat marked resolved.' : 'Chat reopened.', 'success')
+  } catch {
+    showToast('Failed to update chat status. Please try again.', 'error')
+  } finally {
+    resolutionSaving.value = false
+  }
+}
 
-    if (showDetail.value && detailSession.value && !detailLoading.value && !replying.value) {
+const pollAdminData = async () => {
+  if (isSessionTab.value && !sessionsLoading.value && !bulkDeletingSessions.value && !resolutionSaving.value) {
+    await fetchSessions({ silent: true })
+    if (!statsLoading.value) fetchStats()
+
+    if (showDetail.value && detailSession.value && !detailLoading.value && !replying.value && !resolutionSaving.value) {
+      const sessionId = detailSession.value.id
+      const mutationVersion = sessionMutationVersion
       try {
-        const refreshed = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${detailSession.value.id}/`)
-        if (refreshed && refreshed.messages) {
+        const refreshed = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${sessionId}/`)
+        const currentLastId = detailSession.value?.messages?.at(-1)?.id || 0
+        const refreshedLastId = refreshed?.messages?.at(-1)?.id || 0
+        if (refreshed?.messages && mutationVersion === sessionMutationVersion && showDetail.value && !detailLoading.value && !replying.value && !resolutionSaving.value &&
+            detailSession.value?.id === sessionId && refreshedLastId >= currentLastId) {
           detailSession.value = refreshed
         }
       } catch {}
@@ -389,12 +545,18 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  suggestionRequestId++
+  suggestionController?.abort()
   if (adminPollTimer) clearInterval(adminPollTimer)
   if (toast.value.timeoutId) clearTimeout(toast.value.timeoutId)
 })
 
 watch(activeTab, (tab) => {
-  if (tab === 'sessions') fetchSessions()
+  sessionPage.value = 1
+  selectedSessionIds.value = []
+  showDetail.value = false
+  detailRequestId++
+  if (isSessionTab.value) fetchSessions()
   if (tab === 'faqs') fetchFaqs()
   if (tab === 'stats') fetchStats()
 })
@@ -402,6 +564,10 @@ watch(activeTab, (tab) => {
 // ─── HELPERS ──────────────────────────────────────────────────────────
 const senderIcon = (sender) => ({ user: 'fa-user', bot: 'fa-robot', human: 'fa-headset' }[sender] || 'fa-circle')
 const senderColor = (sender) => ({ user: 'clr-user', bot: 'clr-bot', human: 'clr-human' }[sender] || '')
+const sessionStatusLabel = (session) => ({ resolved: 'Resolved', replied: 'Tech Support replied' }[workflowStatus(session)] ||
+  (session.escalated_to_human ? 'Escalated' : 'Automated'))
+const sessionStatusClass = (session) => ({ resolved: 'badge-resolved', replied: 'badge-replied' }[workflowStatus(session)] ||
+  (session.escalated_to_human ? 'badge-esc' : 'badge-auto'))
 
 const formatMessage = (message) => {
   // Escape message content before adding the supported formatting tags.
@@ -452,7 +618,7 @@ const formatMessage = (message) => {
       </div>
       <div class="ai-stat-card stat-auto">
         <div class="scard-icon"><i class="fa fa-robot"></i></div>
-        <div><div class="scard-num">{{ stats.automated_sessions }}</div><div class="scard-label">Auto-resolved</div></div>
+        <div><div class="scard-num">{{ stats.automated_sessions }}</div><div class="scard-label">Automated</div></div>
       </div>
       <div class="ai-stat-card stat-esc">
         <div class="scard-icon"><i class="fa fa-envelope"></i></div>
@@ -466,6 +632,10 @@ const formatMessage = (message) => {
         <div class="scard-icon"><i class="fa fa-question-circle"></i></div>
         <div><div class="scard-num">{{ stats.active_faqs }}</div><div class="scard-label">Active FAQs</div></div>
       </div>
+      <div class="ai-stat-card stat-resolved">
+        <div class="scard-icon"><i class="fa fa-check-circle"></i></div>
+        <div><div class="scard-num">{{ stats.resolved_sessions ?? 0 }}</div><div class="scard-label">Resolved Chats</div></div>
+      </div>
     </div>
 
     <!-- ─── TABS ──────────────────────────────── -->
@@ -478,12 +648,20 @@ const formatMessage = (message) => {
         <i class="fa fa-question-circle"></i> FAQ Manager
         <span class="tab-badge">{{ faqs.length }}</span>
       </button>
+      <button :class="['tab-btn', activeTab === 'replied' ? 'tab-active' : '']" @click="activeTab = 'replied'">
+        <i class="fa fa-headset"></i> Newly replied by Tech Support
+        <span class="tab-badge">{{ repliedSessions.length }}</span>
+      </button>
+      <button :class="['tab-btn', activeTab === 'resolved' ? 'tab-active' : '']" @click="activeTab = 'resolved'">
+        <i class="fa fa-check-circle"></i> Resolved
+        <span class="tab-badge">{{ resolvedSessions.length }}</span>
+      </button>
     </div>
 
     <!-- ════════════════════════════════════════ -->
     <!-- TAB: CHAT SESSIONS                      -->
     <!-- ════════════════════════════════════════ -->
-    <div v-if="activeTab === 'sessions'" class="tab-content">
+    <div v-if="isSessionTab" class="tab-content">
 
       <!-- Toolbar -->
       <div class="toolbar">
@@ -494,7 +672,7 @@ const formatMessage = (message) => {
         <select v-model="escalatedFilter" class="ai-select" @change="sessionPage=1; fetchSessions()">
           <option value="">All sessions</option>
           <option value="1">Escalated only</option>
-          <option value="0">Auto-resolved only</option>
+          <option value="0">Not escalated</option>
         </select>
         <button v-if="selectedSessionIds.length" class="btn-danger" :disabled="bulkDeletingSessions" @click="bulkDeleteSessions">
           <i class="fa fa-trash"></i> Delete {{ selectedSessionIds.length }}
@@ -538,8 +716,8 @@ const formatMessage = (message) => {
                 <td class="td-bold">{{ s.visitor_name || 'Anonymous' }}</td>
                 <td class="td-muted">{{ s.visitor_email || '—' }}</td>
                 <td>
-                  <span :class="['status-badge', s.escalated_to_human ? 'badge-esc' : 'badge-auto']">
-                    {{ s.escalated_to_human ? '📧 Escalated' : '🤖 Auto' }}
+                  <span :class="['status-badge', sessionStatusClass(s)]">
+                    {{ sessionStatusLabel(s) }}
                   </span>
                 </td>
                 <td class="td-center">{{ s.message_count }}</td>
@@ -554,7 +732,7 @@ const formatMessage = (message) => {
 
           <!-- Pagination -->
           <div class="ai-pagination">
-            <span class="page-info">{{ sessions.length }} session{{ sessions.length !== 1 ? 's' : '' }}</span>
+            <span class="page-info">{{ filteredSessions.length }} session{{ filteredSessions.length !== 1 ? 's' : '' }}</span>
             <div class="page-btns">
               <button class="page-btn" :disabled="sessionPage===1" @click="goSessionPage(1)"><i class="fa fa-angle-double-left"></i></button>
               <button class="page-btn" :disabled="sessionPage===1" @click="goSessionPage(sessionPage-1)"><i class="fa fa-angle-left"></i></button>
@@ -576,12 +754,21 @@ const formatMessage = (message) => {
                   <div class="detail-email">{{ detailSession?.visitor_email || 'No email' }}</div>
                 </div>
               </div>
-              <button class="detail-close" @click="showDetail=false"><i class="fa fa-times"></i></button>
+              <div class="detail-header-actions">
+                <button v-if="detailSession && !detailLoading" type="button" class="detail-resolve" :disabled="resolutionSaving || replying" @click="setSessionResolved(!detailSession.is_resolved)">
+                  <i :class="['fa', resolutionSaving ? 'fa-spinner fa-spin' : (detailSession.is_resolved ? 'fa-undo' : 'fa-check')]"></i>
+                  {{ detailSession.is_resolved ? 'Reopen chat' : 'Mark resolved' }}
+                </button>
+                <button class="detail-close" title="Close conversation" @click="showDetail=false"><i class="fa fa-times"></i></button>
+              </div>
             </div>
 
             <div v-if="detailLoading" class="ai-loading"><div class="spinner"></div></div>
 
             <div v-else-if="detailSession" class="detail-messages">
+              <div v-if="detailSession.is_resolved" class="resolved-banner">
+                <i class="fa fa-check-circle"></i> This chat is resolved. Reopen it to reply.
+              </div>
               <div v-if="detailSession.escalated_to_human" class="esc-banner">
                 <i class="fa fa-envelope"></i>
                 Escalated to human team — email sent to marketing.
@@ -605,24 +792,46 @@ const formatMessage = (message) => {
             </div>
 
             <!-- Live Human Staff Reply -->
-            <div v-if="detailSession && !detailLoading" class="detail-reply-bar">
-              <input
+            <div v-if="suggestionTarget" class="suggested-reply" :aria-busy="suggestionLoading" aria-live="polite">
+              <div class="suggested-reply-header">
+                <span><i class="fa fa-lightbulb"></i> Suggested reply</span>
+                <button type="button" class="suggestion-refresh" :disabled="suggestionLoading || replying" @click="fetchSuggestedReply">
+                  <i :class="['fa', suggestionLoading ? 'fa-spinner fa-spin' : 'fa-refresh']"></i>
+                  {{ suggestionLoading ? 'Preparing...' : 'Try again' }}
+                </button>
+              </div>
+              <p v-if="suggestionLoading" class="suggestion-hint">Preparing a reply for this conversation...</p>
+              <p v-else-if="suggestionError" class="suggestion-error" role="alert">{{ suggestionError }}</p>
+              <template v-else-if="suggestedReply">
+                <div class="suggestion-text det-msg-body" v-html="formatMessage(suggestedReply)"></div>
+                <div class="suggestion-footer">
+                  <span class="suggestion-hint">Review and edit before sending.</span>
+                  <button type="button" class="btn-primary suggestion-use" :disabled="replying || resolutionSaving" @click="useSuggestedReply">Use reply</button>
+                </div>
+              </template>
+            </div>
+            <div v-if="detailSession && !detailLoading && !detailSession.is_resolved" class="detail-reply-bar">
+              <textarea
+                ref="replyInput"
                 v-model="adminReplyText"
+                rows="2"
                 class="detail-reply-input"
-                placeholder="Type reply as LSU Support..."
-                :disabled="replying"
-                @keydown.enter="sendAdminReply"
+                placeholder="Type reply as LSU Animo Chat AI..."
+                :disabled="replying || resolutionSaving"
+                aria-label="Reply as LSU Animo Chat AI"
+                @keydown.enter.exact.prevent="sendAdminReply"
               />
               <button
                 class="btn-primary"
                 style="padding: 7px 13px; font-size: 12px;"
-                :disabled="!adminReplyText.trim() || replying"
+                :disabled="!adminReplyText.trim() || replying || resolutionSaving"
                 @click="sendAdminReply"
               >
                 <i v-if="replying" class="fa fa-spinner fa-spin"></i>
                 <i v-else class="fa fa-paper-plane"></i> Reply
               </button>
             </div>
+            <div class="detail-resize-hint">Drag the bottom-right corner to resize</div>
           </div>
         </transition>
       </div>
@@ -836,12 +1045,13 @@ const formatMessage = (message) => {
 .stat-esc   .scard-icon { background:linear-gradient(135deg,#b45309,#f59e0b); }
 .stat-msg   .scard-icon { background:linear-gradient(135deg,#6d28d9,#8b5cf6); }
 .stat-faq   .scard-icon { background:linear-gradient(135deg,#0f766e,#14b8a6); }
+.stat-resolved .scard-icon { background:linear-gradient(135deg,#166534,#22c55e); }
 .scard-num  { font-size:22px;font-weight:800;line-height:1; }
 .scard-label { font-size:11px;color:#64748b;margin-top:2px;font-weight:500; }
 .dark-mode .scard-label { color:#94a3b8; }
 
 /* ─── TABS ───────────────────────────────────── */
-.tab-bar { display:flex;gap:6px;margin-bottom:18px;border-bottom:2px solid #e2e8f0; }
+.tab-bar { display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px;border-bottom:2px solid #e2e8f0; }
 .dark-mode .tab-bar { border-color:#334155; }
 .tab-btn { display:flex;align-items:center;gap:7px;padding:10px 18px;border:none;background:transparent;cursor:pointer;font-size:13px;font-weight:600;color:#64748b;border-bottom:3px solid transparent;margin-bottom:-2px;transition:color .2s,border-color .2s; }
 .tab-btn:hover { color:#16a34a; }
@@ -880,9 +1090,9 @@ const formatMessage = (message) => {
 .ai-error { padding:20px;color:#dc2626;background:#fee2e2;border-radius:12px;font-size:13px; }
 
 /* ─── SESSIONS LAYOUT ────────────────────────── */
-.sessions-layout { display:flex;gap:16px; }
-.session-list-wrap { flex:1;overflow:hidden; }
-.list-narrow { flex:0 0 55%; }
+.sessions-layout { display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px; }
+.session-list-wrap { flex:1;min-width:0;overflow:hidden; }
+.list-narrow { flex:1 1 280px; }
 
 /* ─── TABLE ──────────────────────────────────── */
 .ai-table-wrap { overflow-x:auto;border-radius:14px;border:1.5px solid #e2e8f0;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.05); }
@@ -912,6 +1122,8 @@ const formatMessage = (message) => {
 .status-badge { padding:3px 9px;border-radius:100px;font-size:11px;font-weight:600;white-space:nowrap; }
 .badge-esc  { background:#fef3c7;color:#92400e; }
 .badge-auto { background:#dcfce7;color:#166534; }
+.badge-replied { background:#dbeafe;color:#1d4ed8; }
+.badge-resolved { background:#dcfce7;color:#166534; }
 .cat-badge  { background:#dbeafe;color:#1d4ed8;padding:2px 8px;border-radius:100px;font-size:11px;font-weight:600; }
 .action-btn { width:28px;height:28px;border-radius:8px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px;transition:transform .15s; }
 .action-btn:hover { transform:scale(1.1); }
@@ -934,15 +1146,20 @@ const formatMessage = (message) => {
 .page-cur { font-size:12px;font-weight:600;color:#64748b;padding:0 6px; }
 
 /* ─── SESSION DETAIL ─────────────────────────── */
-.session-detail { flex:0 0 42%;background:#fff;border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;max-height:500px; }
+.session-detail { flex:0 0 auto;width:42%;min-width:min(360px,100%);max-width:100%;height:600px;min-height:480px;box-sizing:border-box;resize:both;background:#fff;border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;display:flex;flex-direction:column; }
 .dark-mode .session-detail { background:#1e293b;border-color:#334155; }
-.detail-header { display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(135deg,#166534,#16a34a);color:#fff; }
+.detail-header { display:flex;flex-shrink:0;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(135deg,#166534,#16a34a);color:#fff; }
 .detail-visitor { display:flex;align-items:center;gap:10px; }
 .detail-avatar { width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center; }
 .detail-name { font-size:13px;font-weight:700; }
 .detail-email { font-size:11px;opacity:.8; }
 .detail-close { background:rgba(255,255,255,.2);border:none;color:#fff;width:26px;height:26px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center; }
-.detail-messages { flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px; }
+.detail-header-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end; }
+.detail-resolve { display:flex;align-items:center;gap:5px;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:#fff;padding:6px 9px;border-radius:7px;font-size:11px;cursor:pointer; }
+.detail-resolve:disabled { opacity:.6;cursor:wait; }
+.resolved-banner { display:flex;align-items:center;gap:6px;border-radius:8px;padding:8px 12px;background:#dcfce7;color:#166534;font-size:12px;flex-shrink:0; }
+.dark-mode .resolved-banner { background:#14532d;color:#bbf7d0; }
+.detail-messages { flex:1 1 0;min-height:80px;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px; }
 .esc-banner { background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:8px;font-size:12px;display:flex;gap:6px;align-items:center; }
 .det-msg { padding:8px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;flex-shrink:0;min-width:0; }
 .dark-mode .det-msg { background:#0f172a;border-color:#334155; }
@@ -968,11 +1185,32 @@ const formatMessage = (message) => {
 .detail-slide-enter-active, .detail-slide-leave-active { transition:opacity .25s,transform .25s; }
 .detail-slide-enter-from, .detail-slide-leave-to { opacity:0;transform:translateX(20px); }
 
-.detail-reply-bar { display:flex;gap:8px;padding:10px 14px;border-top:1.5px solid #e2e8f0;background:#fff;align-items:center; }
+.suggested-reply { display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:45%;padding:10px 14px;background:#f0fdf4;border-top:1px solid #bbf7d0; }
+.suggested-reply-header { display:flex;flex-shrink:0;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:#166534; }
+.suggestion-refresh { display:flex;align-items:center;gap:5px;background:transparent;border:0;color:inherit;font-size:11px;cursor:pointer;padding:4px; }
+.suggestion-refresh:disabled { opacity:.6;cursor:wait; }
+.suggestion-text { flex:1 1 auto;min-height:0;margin-top:6px;overflow-y:auto; }
+.suggestion-footer { display:flex;flex-shrink:0;align-items:center;justify-content:space-between;gap:8px;margin-top:8px; }
+.suggestion-hint { font-size:11px;color:#64748b; }
+.suggestion-error { font-size:12px;color:#b91c1c;margin:8px 0 0; }
+.suggestion-use { padding:6px 12px;font-size:12px;flex-shrink:0; }
+.dark-mode .suggested-reply { background:#142d24;border-color:#166534; }
+.dark-mode .suggested-reply-header { color:#86efac; }
+.dark-mode .suggestion-hint { color:#94a3b8; }
+.dark-mode .suggestion-error { color:#fca5a5; }
+.detail-reply-bar { display:flex;gap:8px;padding:10px 14px;border-top:1.5px solid #e2e8f0;background:#fff;align-items:center;flex-shrink:0; }
 .dark-mode .detail-reply-bar { background:#1e293b;border-color:#334155; }
-.detail-reply-input { flex:1;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:12.5px;outline:none;background:#f8fafc; }
+.detail-reply-input { flex:1;min-width:0;resize:vertical;max-height:140px;font-family:inherit;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:12.5px;outline:none;background:#f8fafc; }
 .detail-reply-input:focus { border-color:#16a34a;background:#fff; }
 .dark-mode .detail-reply-input { background:#0f172a;border-color:#334155;color:#e2e8f0; }
+.detail-resize-hint { flex-shrink:0;padding:3px 18px 5px 14px;color:#64748b;font-size:10px;text-align:right; }
+.dark-mode .detail-resize-hint { color:#94a3b8; }
+
+@media (max-width:900px) {
+  .sessions-layout { flex-direction:column;align-items:stretch; }
+  .list-narrow { flex:0 0 auto; }
+  .session-detail { width:100%;min-width:0;resize:vertical; }
+}
 
 /* ─── FAQ TABLE ──────────────────────────────── */
 .faq-q { max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
