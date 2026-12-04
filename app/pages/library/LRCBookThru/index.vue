@@ -694,7 +694,7 @@ const submitAppointmentToGmail = async () => {
                   </div>
                 </div>
 
-                <form v-on:submit.prevent="createBtn" class="p-4 sm:p-5 space-y-5">
+                <form v-on:submit.prevent="createBtn" class="p-3 sm:p-5 pb-12 sm:pb-5 space-y-4 sm:space-y-5">
                   <!-- COMPACT CALENDAR & TIME SLOT PICKER -->
                   <div v-if="isLoading" class="flex justify-center items-center py-8">
                     <div class="border border-slate-200 rounded-xl w-full max-w-md py-10 px-6 bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-600">
@@ -745,8 +745,8 @@ const submitAppointmentToGmail = async () => {
                           </span>
                         </div>
                       </div>
-                      <div class="p-3 flex-1 flex items-center justify-center bg-white">
-                        <div class="lsu-datepicker-wrap">
+                      <div class="p-2 sm:p-3 flex-1 flex items-center justify-center bg-white overflow-hidden">
+                        <div class="lsu-datepicker-wrap w-full sm:w-auto flex justify-center">
                           <VueDatePicker
                             v-model="schedule.date"
                             inline
@@ -797,13 +797,13 @@ const submitAppointmentToGmail = async () => {
                         </div>
                       </div>
 
-                      <div class="p-3.5 flex-1 flex flex-col justify-center">
-                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div class="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-center">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
                           <label
                             v-for="(t, i) in timeSelection[0].time"
                             :key="i"
                             :for="`slot-${i}`"
-                            class="relative flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border text-[11px] transition-all select-none whitespace-nowrap"
+                            class="relative flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-2 rounded-lg border text-[10.5px] sm:text-[11px] transition-all select-none whitespace-nowrap"
                             :class="
                               isPickedTime(t)
                                 ? 'bg-[#087830] text-white border-[#064e3b] shadow-sm ring-2 ring-emerald-600/25 font-bold cursor-pointer'
@@ -1160,18 +1160,18 @@ const submitAppointmentToGmail = async () => {
                         </div>
                       </div>
                       <div
-                        class="p-4 border border-slate-200 bg-slate-50/50 rounded-xl"
+                        class="p-3 sm:p-4 border border-slate-200 bg-slate-50/50 rounded-xl"
                         v-if="info.books.length > 0"
                       >
                         <div
-                          class="bg-[#064e3b] text-white rounded-lg px-4 py-2.5 mb-3 flex items-center justify-between"
+                          class="bg-[#064e3b] text-white rounded-lg px-3.5 sm:px-4 py-2.5 mb-3 flex items-center justify-between gap-2"
                         >
-                          <p class="font-bold flex items-center gap-2 text-xs uppercase tracking-wider">
-                            <i class="fa fa-list-alt text-[#f4ca16]"></i>
-                            Final List of Books to be Borrowed
+                          <p class="font-bold flex items-center gap-2 text-[11px] sm:text-xs uppercase tracking-wider">
+                            <i class="fa fa-list-alt text-[#f4ca16] shrink-0"></i>
+                            <span>Final List of Books to be Borrowed</span>
                           </p>
                           <span
-                            class="bg-white text-[#064e3b] px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                            class="bg-white text-[#064e3b] px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0"
                           >
                             {{ info.books.length }}
                             {{ info.books.length === 1 ? "book" : "books" }}
@@ -1183,13 +1183,23 @@ const submitAppointmentToGmail = async () => {
                             v-for="(b, i) in info.books"
                             :key="i"
                           >
-                            <div class="flex items-center gap-2 self-center">
-                              <div
-                                class="flex items-center justify-center bg-[#087830] text-white rounded-full h-7 w-7 font-bold text-xs shrink-0"
-                              >
-                                {{ i + 1 }}
+                            <div class="flex items-center justify-between gap-2 lg:self-center">
+                              <div class="flex items-center gap-2">
+                                <div
+                                  class="flex items-center justify-center bg-[#087830] text-white rounded-full h-7 w-7 font-bold text-xs shrink-0"
+                                >
+                                  {{ i + 1 }}
+                                </div>
+                                <span class="lg:hidden text-xs font-bold text-slate-700">Book #{{ i + 1 }}</span>
                               </div>
-                              <span class="lg:hidden text-xs font-semibold text-slate-600">Book #{{ i + 1 }}</span>
+                              <button
+                                type="button"
+                                class="lg:hidden flex items-center justify-center bg-rose-50 hover:bg-rose-600 border border-rose-200 hover:border-rose-600 text-rose-600 hover:text-white rounded-lg h-7 w-7 transition-colors cursor-pointer"
+                                @click="removeRow(b)"
+                                title="Remove this book"
+                              >
+                                <i class="fa fa-trash text-xs"></i>
+                              </button>
                             </div>
                             <div>
                               <label class="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1227,7 +1237,7 @@ const submitAppointmentToGmail = async () => {
                                 required
                               />
                             </div>
-                            <div class="flex justify-end lg:self-end">
+                            <div class="hidden lg:flex justify-end lg:self-end">
                               <button
                                 type="button"
                                 class="flex items-center justify-center bg-rose-50 hover:bg-rose-600 border border-rose-200 hover:border-rose-600 text-rose-600 hover:text-white rounded-lg h-8 w-8 transition-colors cursor-pointer"
@@ -1243,7 +1253,7 @@ const submitAppointmentToGmail = async () => {
                         <div class="mt-3" v-if="limitCounter > 0">
                           <button
                             type="button"
-                            class="bg-[#f4ca16] hover:bg-amber-400 text-[#064e3b] border border-amber-400 cursor-pointer font-extrabold uppercase text-[11px] rounded-lg px-4 py-2 transition-colors shadow-xs flex items-center gap-1.5"
+                            class="w-full sm:w-auto justify-center bg-[#f4ca16] hover:bg-amber-400 text-[#064e3b] border border-amber-400 cursor-pointer font-extrabold uppercase text-[11px] rounded-lg px-4 py-2.5 sm:py-2 transition-colors shadow-xs flex items-center gap-1.5"
                             @click="addManualBook"
                           >
                             <i class="fa fa-plus-circle"></i> Add Another Book
@@ -1270,7 +1280,7 @@ const submitAppointmentToGmail = async () => {
                       <button
                         type="submit"
                         :disabled="isSubmitting"
-                        class="group relative overflow-hidden bg-[#087830] hover:bg-[#064e3b] disabled:bg-slate-400 disabled:cursor-not-allowed text-white uppercase text-xs tracking-wider rounded-xl px-8 py-3 font-extrabold shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center gap-2 min-w-[230px] justify-center border-0"
+                        class="w-full sm:w-auto group relative overflow-hidden bg-[#087830] hover:bg-[#064e3b] disabled:bg-slate-400 disabled:cursor-not-allowed text-white uppercase text-xs tracking-wider rounded-xl px-8 py-3 font-extrabold shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center gap-2 sm:min-w-[230px] justify-center border-0"
                       >
                         <i
                           v-if="!isSubmitting"
@@ -1337,10 +1347,21 @@ input[type="radio"] {
 
 .lsu-datepicker-wrap :deep(.dp__main) {
   font-family: inherit;
-  --dp-cell-size: 46px;
-  --dp-cell-padding: 6px;
-  --dp-menu-min-width: 344px;
-  --dp-font-size: 0.92rem;
+  width: 100%;
+  --dp-cell-size: 38px;
+  --dp-cell-padding: 3px;
+  --dp-menu-min-width: 100%;
+  --dp-font-size: 0.85rem;
+}
+
+@media (min-width: 640px) {
+  .lsu-datepicker-wrap :deep(.dp__main) {
+    width: auto;
+    --dp-cell-size: 46px;
+    --dp-cell-padding: 6px;
+    --dp-menu-min-width: 344px;
+    --dp-font-size: 0.92rem;
+  }
 }
 
 .lsu-datepicker-wrap :deep(.dp__theme_light) {
@@ -1360,33 +1381,65 @@ input[type="radio"] {
 .lsu-datepicker-wrap :deep(.dp__menu) {
   border: 0;
   box-shadow: none;
-  padding: 2px 4px;
+  padding: 2px;
+  width: 100%;
 }
 
 .lsu-datepicker-wrap :deep(.dp__month_year_row) {
-  margin-bottom: 6px;
-  font-size: 15px;
+  margin-bottom: 8px;
+  font-size: 14px;
   font-weight: 800;
   color: #064e3b;
 }
 
+.lsu-datepicker-wrap :deep(.dp__inner_nav) {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: #064e3b;
+}
+
+.lsu-datepicker-wrap :deep(.dp__inner_nav:hover) {
+  background-color: #ecfdf5;
+  color: #087830;
+}
+
 .lsu-datepicker-wrap :deep(.dp__calendar_header_item) {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   color: #475569;
   text-transform: uppercase;
-  height: 36px;
+  height: 30px;
+  line-height: 30px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lsu-datepicker-wrap :deep(.dp__calendar_header_separator) {
+  margin: 4px 0 6px;
+  height: 1px;
+  background-color: #cbd5e1;
 }
 
 .lsu-datepicker-wrap :deep(.dp__calendar_item) {
-  padding: 2px;
+  padding: 2px 1px;
+  display: flex;
+  justify-content: center;
 }
 
 .lsu-datepicker-wrap :deep(.dp__cell_inner) {
   border-radius: 10px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (min-width: 640px) {
+  .lsu-datepicker-wrap :deep(.dp__cell_inner) {
+    font-size: 13px;
+  }
 }
 
 .lsu-datepicker-wrap :deep(.dp__cell_disabled) {
