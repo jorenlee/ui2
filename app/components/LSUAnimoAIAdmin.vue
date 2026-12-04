@@ -402,6 +402,25 @@ watch(activeTab, (tab) => {
 // ─── HELPERS ──────────────────────────────────────────────────────────
 const senderIcon = (sender) => ({ user: 'fa-user', bot: 'fa-robot', human: 'fa-headset' }[sender] || 'fa-circle')
 const senderColor = (sender) => ({ user: 'clr-user', bot: 'clr-bot', human: 'clr-human' }[sender] || '')
+
+const formatMessage = (message) => {
+  // Escape message content before adding the supported formatting tags.
+  const escaped = String(message ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+  return escaped.replace(
+    /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g,
+    (_, code, bold, italic) => {
+      if (code !== undefined) return `<code>${code}</code>`
+      if (bold !== undefined) return `<strong>${bold}</strong>`
+      return `<em>${italic}</em>`
+    },
+  )
+}
 </script>
 
 <template>
@@ -578,7 +597,7 @@ const senderColor = (sender) => ({ user: 'clr-user', bot: 'clr-bot', human: 'clr
                   <span :class="senderColor(msg.sender)">{{ msg.sender }}</span>
                   <span class="det-time">{{ msg.created_at_formatted }}</span>
                 </div>
-                <div class="det-msg-body">{{ msg.message }}</div>
+                <div class="det-msg-body" v-html="formatMessage(msg.message)"></div>
                 <div v-if="msg.faq_matched" class="det-faq-tag">
                   <i class="fa fa-tag"></i> FAQ matched
                 </div>
@@ -925,7 +944,7 @@ const senderColor = (sender) => ({ user: 'clr-user', bot: 'clr-bot', human: 'clr
 .detail-close { background:rgba(255,255,255,.2);border:none;color:#fff;width:26px;height:26px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center; }
 .detail-messages { flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px; }
 .esc-banner { background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:8px;font-size:12px;display:flex;gap:6px;align-items:center; }
-.det-msg { padding:8px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0; }
+.det-msg { padding:8px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;flex-shrink:0;min-width:0; }
 .dark-mode .det-msg { background:#0f172a;border-color:#334155; }
 .det-user { border-left:3px solid #16a34a; }
 .det-bot  { border-left:3px solid #3b82f6; }
@@ -935,8 +954,12 @@ const senderColor = (sender) => ({ user: 'clr-user', bot: 'clr-bot', human: 'clr
 .clr-bot  { color:#3b82f6; font-weight:600; }
 .clr-human { color:#f59e0b; font-weight:600; }
 .det-time { margin-left:auto;font-size:10px; }
-.det-msg-body { font-size:12.5px;line-height:1.5;color:#1e293b; }
+.det-msg-body { font-size:13px;line-height:1.7;color:#1e293b;white-space:pre-wrap;overflow-wrap:anywhere; }
+.det-msg-body :deep(strong) { font-weight:700; }
+.det-msg-body :deep(em) { font-style:italic; }
+.det-msg-body :deep(code) { padding:1px 4px;border-radius:4px;background:#e2e8f0;font-family:monospace;font-size:.9em; }
 .dark-mode .det-msg-body { color:#e2e8f0; }
+.dark-mode .det-msg-body :deep(code) { background:#334155; }
 .det-faq-tag { font-size:10px;color:#16a34a;margin-top:4px;display:flex;align-items:center;gap:4px; }
 .src-badge { display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;border:1px solid; }
 .src-gemini { color:#2563eb;background:#eff6ff;border-color:#bfdbfe; }

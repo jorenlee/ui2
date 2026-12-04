@@ -422,7 +422,7 @@ test('a comment saved during a slow load is retained when the old response arriv
   } finally { subject.dispose(); }
 });
 
-test('comment deletion respects ownership, updates counts and refreshes pagination', async () => {
+test('comment deletion requires confirmation, respects ownership and updates counts', async () => {
   const subject = page(async (_url, options) => options.method === 'POST'
     ? Response.json({ deleted: 'mine', count: 0 })
     : Response.json({ comments: [], count: 0, has_more: false }));
@@ -430,13 +430,88 @@ test('comment deletion respects ownership, updates counts and refreshes paginati
   try {
     const mine = { id: 'mine', can_delete: true }, other = { id: 'other', can_delete: false };
     subject.state.commentThread(post, 0).items = [mine];
-    await subject.state.deleteComment(post, 0, other);
-    assert.equal(subject.calls.length, 0);
+    subject.state.requestCommentDelete(post, 0, other);
+    assert.equal(subject.state.commentDeleteTarget.value, null);
     await subject.state.deleteComment(post, 0, mine);
+    assert.equal(subject.calls.length, 0);
+    subject.state.requestCommentDelete(post, 0, mine);
+    assert.equal(subject.calls.length, 0);
+    subject.state.cancelCommentDelete();
+    assert.equal(subject.state.commentDeleteTarget.value, null);
+    assert.equal(subject.calls.length, 0);
+    subject.state.requestCommentDelete(post, 0, mine);
+    await subject.state.confirmCommentDelete();
     assert.equal(JSON.parse(subject.calls[0].options.body).action, 'delete');
     assert.equal(subject.state.commentThread(post, 0).items.length, 0);
     assert.equal(subject.state.commentThread(post, 0).page, 1);
     assert.equal(subject.state.commentCount(post, 0), 0);
+    assert.equal(subject.state.commentDeleteTarget.value, null);
+    assert.equal(subject.state.commentToast.value.message, 'Comment deleted.');
+  } finally { subject.dispose(); }
+});
+
+test('failed comment deletion retains its confirmation for retry and shows an error toast', async () => {
+  let fail = true;
+  const subject = page(async (_url, options) => options.method === 'POST'
+    ? fail ? Response.json({ error: 'Please retry deletion.' }, { status: 503 }) : Response.json({ deleted: 'mine', count: 0 })
+    : Response.json({ comments: [], count: 0, has_more: false }));
+  const post = { ...savedPost, moderation_status: 'approved' }, comment = { id: 'mine', can_delete: true };
+  try {
+    const thread = subject.state.commentThread(post, 0);
+    thread.items = [comment];
+    subject.state.requestCommentDelete(post, 0, comment);
+    await subject.state.confirmCommentDelete();
+    assert.equal(subject.state.commentDeleteTarget.value.comment.id, 'mine');
+    assert.equal(subject.state.commentDeleteBusy.value, false);
+    assert.equal(subject.state.commentDeleteError.value, 'Please retry deletion.');
+    assert.equal(subject.state.commentToast.value.type, 'error');
+    assert.equal(thread.items.length, 1);
+    fail = false;
+    await subject.state.confirmCommentDelete();
+    assert.equal(subject.state.commentDeleteTarget.value, null);
+    assert.equal(subject.state.commentToast.value.type, 'success');
+    assert.equal(thread.items.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('pending deletion cannot be submitted twice or cancelled and preserves the chosen media', async () => {
+  let release;
+  const subject = page(async (_url, options) => options.method === 'POST' ? new Promise(resolve => { release = resolve; })
+    : Response.json({ comments: [], count: 0, has_more: false }));
+  const post = { ...savedPost, moderation_status: 'approved' }, comment = { id: 'mine', can_delete: true };
+  try {
+    subject.state.commentThread(post, 1).items = [comment];
+    subject.state.requestCommentDelete(post, 1, comment);
+    const deleting = subject.state.confirmCommentDelete();
+    await subject.state.confirmCommentDelete();
+    subject.state.cancelCommentDelete();
+    assert.equal(subject.calls.length, 1);
+    assert.equal(subject.state.commentDeleteTarget.value.index, 1);
+    let prevented = false;
+    subject.state.handlePhotoCancel({ preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(subject.state.commentDeleteBusy.value, true);
+    release(Response.json({ deleted: 'mine', count: 0 }));
+    await deleting;
+    assert.equal(new URL(subject.calls[1].url).searchParams.get('media_index'), '1');
+    assert.equal(subject.state.commentDeleteTarget.value, null);
+  } finally { subject.dispose(); }
+});
+
+test('logout dismisses comment confirmation and ignores a late deletion response', async () => {
+  let release;
+  const subject = page(async () => new Promise(resolve => { release = resolve; }), 'admin-token');
+  const post = { ...savedPost, moderation_status: 'approved' }, comment = { id: 'mine', can_delete: true };
+  try {
+    subject.state.commentThread(post, 0).items = [comment];
+    subject.state.requestCommentDelete(post, 0, comment);
+    const deleting = subject.state.confirmCommentDelete();
+    subject.state.auth.token.value = null;
+    assert.equal(subject.state.commentDeleteTarget.value, null);
+    release(Response.json({ deleted: 'mine', count: 0 }));
+    await deleting;
+    assert.equal(subject.state.commentToast.value, null);
+    assert.equal(subject.calls.length, 1);
   } finally { subject.dispose(); }
 });
 
@@ -589,7 +664,7 @@ test('stable media URLs use the configured API prefix and opaque video routes re
     ]);
     assert.equal(subject.state.mediaIsVideo(post, 1), true);
     const signed = 'https://storage.example.com/private.mp4?X-Amz-Signature=keep-me&X-Amz-Expires=300';
-    assert.equal(subject.state.postPhotos({ ...savedPost, photo_url: signed })[0], 'https://storage.example.com/private.mp4');
+    assert.equal(subject.state.postPhotos({ ...savedPost, photo_url: signed })[0], signed);
     assert.equal(subject.state.postPhotos({ ...savedPost, is_public: false, photo_url: signed })[0], signed);
   } finally { subject.dispose(); }
 });
@@ -614,5 +689,132 @@ test('retry remounts only the failed media and refreshes hidden admin previews',
     };
     await subject.state.retryMedia(hidden, 0);
     assert.equal(subject.state.postPhotos(hidden)[0], 'https://storage.example.com/new.jpg?Signature=fresh');
+  } finally { subject.dispose(); }
+});
+
+test('failed embedded API media loads with authorization and shares a blob across card, thumbnails and viewer', async () => {
+  const subject = page(async () => new Response(new Blob(['image-bytes'], { type: 'image/jpeg' })), 'signed-in-token');
+  const post = { ...savedPost, media: [{ url: '/api/rca/media/?post_id=post-1&media_index=0', type: 'image' }] };
+  let objectUrl;
+  try {
+    await Promise.all([subject.state.handleMediaError(post, 0), subject.state.handleMediaError(post, 0)]);
+    assert.equal(subject.calls.length, 1);
+    assert.equal(subject.calls[0].url, 'https://example.com/prefix/api/rca/media/?post_id=post-1&media_index=0');
+    assert.equal(subject.calls[0].options.headers.Authorization, 'Bearer signed-in-token');
+    assert.equal(subject.calls[0].options.credentials, 'omit');
+    objectUrl = subject.state.cardPhoto(post);
+    assert.match(objectUrl, /^blob:/);
+    assert.equal(subject.state.postPhotos(post)[0], objectUrl);
+    subject.state.selectedPost.value = post;
+    assert.equal(subject.state.selectedPhotoUrls.value[0], objectUrl);
+    assert.equal(await (await fetch(objectUrl)).text(), 'image-bytes');
+    assert.equal(subject.state.mediaErrors[subject.state.reactionKey(post, 0)], undefined);
+  } finally { subject.dispose(); }
+  assert.equal(await fetch(objectUrl).catch(() => null), null);
+});
+
+test('media fallback never sends a token to storage, a foreign host or another API route', async () => {
+  const subject = page(async () => { throw new Error('Must not fetch'); }, 'signed-in-token');
+  try {
+    for (const url of ['https://storage.example.com/photo.jpg', 'https://other.example/prefix/api/rca/media/?post_id=1',
+      'https://example.com/prefix/api/private/', '//other.example/api/rca/media/']) {
+      await subject.state.handleMediaError({ ...savedPost, photo_url: url }, 0);
+    }
+    subject.state.auth.token.value = null;
+    await subject.state.handleMediaError({ ...savedPost, photo_url: '/api/rca/media/?post_id=post-1&media_index=0' }, 0);
+    assert.equal(subject.calls.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('logout revokes authenticated media and prevents late media responses from restoring it', async () => {
+  let release;
+  const subject = page(async (_url) => subject.calls.length === 1
+    ? new Response(new Blob(['first'], { type: 'image/jpeg' }))
+    : new Promise(resolve => { release = resolve; }), 'signed-in-token');
+  const post = { ...savedPost, media: [0, 1].map(index => ({ url: `/api/rca/media/?post_id=post-1&media_index=${index}`, type: 'image' })) };
+  try {
+    await subject.state.handleMediaError(post, 0);
+    const objectUrl = subject.state.cardPhoto(post);
+    const loading = subject.state.handleMediaError(post, 1);
+    subject.state.auth.token.value = null;
+    assert.equal(subject.calls[1].options.signal.aborted, true);
+    assert.equal(await fetch(objectUrl).catch(() => null), null);
+    release(new Response(new Blob(['late'], { type: 'image/jpeg' })));
+    await loading;
+    assert.deepEqual(Object.keys(subject.state.mediaFallbacks), []);
+    assert.equal(subject.state.cardPhoto(post), 'https://example.com/prefix/api/rca/media/?post_id=post-1&media_index=0');
+  } finally { subject.dispose(); }
+});
+
+test('failed or non-media fallback responses keep Retry available and video blobs keep their type', async () => {
+  let attempt = 0;
+  const subject = page(async () => ++attempt === 1 ? Response.json({ detail: 'Unauthorized' }, { status: 401 })
+    : attempt === 2 ? Response.json({ error: 'Not media' }) : new Response(new Blob(['video-bytes'], { type: 'video/mp4' })), 'signed-in-token');
+  const post = { ...savedPost, photo_url: '/api/rca/media/?post_id=post-1&media_index=0', media: [{ url: '/api/rca/media/?post_id=post-1&media_index=0', type: 'video' }] };
+  try {
+    for (let index = 0; index < 2; index++) {
+      await subject.state.handleMediaError(post, 0);
+      assert.deepEqual(Object.keys(subject.state.mediaFallbacks), []);
+      assert.equal(subject.state.mediaErrors[subject.state.reactionKey(post, 0)], true);
+    }
+    await subject.state.handleMediaError(post, 0);
+    assert.match(subject.state.cardPhoto(post), /^blob:/);
+    assert.equal(subject.state.mediaIsVideo(post, 0), true);
+    const objectUrl = subject.state.cardPhoto(post);
+    await subject.state.retryMedia(post, 0);
+    assert.equal(await fetch(objectUrl).catch(() => null), null);
+    assert.match(subject.state.cardPhoto(post), /^blob:/);
+    assert.notEqual(subject.state.cardPhoto(post), objectUrl);
+  } finally { subject.dispose(); }
+});
+
+test('selected protected video is fetched before its source is attached to the player', async () => {
+  let release;
+  const subject = page(async url => url.includes('/comments/')
+    ? Response.json({ comments: [], count: 0, has_more: false })
+    : new Promise(resolve => { release = resolve; }), 'signed-in-token');
+  const post = { ...savedPost, media: [{ url: '/api/rca/media/?post_id=post-1&media_index=1', type: 'video' }] };
+  try {
+    assert.equal(subject.state.videoSource(post, 0), undefined);
+    const loading = subject.state.loadMediaFile(post, 0);
+    await subject.state.openPhoto(post, 0);
+    assert.equal(subject.state.mediaLoading[subject.state.reactionKey(post, 0)], true);
+    assert.equal(subject.calls.filter(call => call.url.includes('/media/')).length, 1);
+    assert.equal(subject.calls[0].options.headers.Authorization, 'Bearer signed-in-token');
+    release(new Response(new Blob(['complete-video'], { type: 'video/mp4' })));
+    await loading;
+    assert.match(subject.state.videoSource(post, 0), /^blob:/);
+    assert.equal(subject.state.mediaLoading[subject.state.reactionKey(post, 0)], false);
+    assert.equal(subject.state.mediaErrors[subject.state.reactionKey(post, 0)], undefined);
+  } finally { subject.dispose(); }
+});
+
+test('binary MP4 files get a video MIME type but incomplete ranges are rejected', async () => {
+  const bytes = new Uint8Array([0, 0, 0, 20, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 109]);
+  let partial = false;
+  const subject = page(async () => partial
+    ? new Response(bytes.slice(0, 12), { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-11/20' } })
+    : new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }), 'signed-in-token');
+  const post = { ...savedPost, media: [{ url: '/api/rca/media/?post_id=post-1&media_index=0', type: 'video' }] };
+  try {
+    await subject.state.loadMediaFile(post, 0);
+    const response = await fetch(subject.state.videoSource(post, 0));
+    assert.equal(response.headers.get('Content-Type'), 'video/mp4');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    partial = true;
+    await subject.state.retryMedia(post, 0);
+    assert.equal(subject.state.videoSource(post, 0), undefined);
+    assert.match(subject.state.mediaLoadErrors[subject.state.reactionKey(post, 0)], /incomplete/);
+  } finally { subject.dispose(); }
+});
+
+test('unsupported video codecs display a playback error without refetching the same file', async () => {
+  const subject = page(async () => new Response(new Blob(['video'], { type: 'video/mp4' })), 'signed-in-token');
+  const post = { ...savedPost, media: [{ url: '/api/rca/media/?post_id=post-1&media_index=0', type: 'video' }] };
+  try {
+    await subject.state.loadMediaFile(post, 0);
+    subject.state.handleVideoError(post, 0, { target: { error: { code: 3 } } });
+    assert.equal(subject.calls.length, 1);
+    assert.match(subject.state.mediaLoadErrors[subject.state.reactionKey(post, 0)], /cannot decode/);
   } finally { subject.dispose(); }
 });

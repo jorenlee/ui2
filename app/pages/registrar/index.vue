@@ -1,96 +1,44 @@
 <script setup>
+const breadcrumbItems = [
+  { label: "University Registrar", url: "/registrar" },
+];
 </script>
-
 <template>
   <div class="bg-gray-50">
     <Header />
+    <Breadcrumb :breadcrumbItems="breadcrumbItems" bannerTitle="University Registrar" />
     <div class="">
-      <div class="">
-        <div class="relative">
-        <div class="bg-green-700 lg:h-[200px] h-[150px]">
-          <div class="lg:pt-10 pt-5 absolute top-1/2 transform -translate-y-1/2 w-full">
-            <h1
-              class="font-bold uppercase text-white lg:text-2xl text-lg w-11/12 mx-auto"
-            >
-              REGISTRAR
-            </h1>
-            <p class="text-xs w-11/12 mx-auto text-white">
-              University Registrar
+      <section
+        aria-labelledby="appointment-notice-title"
+        class="mx-auto mt-6 w-11/12 rounded-xl border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50 p-5 shadow-sm sm:p-6"
+      >
+        <div class="flex items-start gap-4">
+          <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+            <i class="fa fa-calendar-times text-xl" aria-hidden="true"></i>
+          </div>
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-amber-800">
+              Registrar Advisory
+            </p>
+            <h2 id="appointment-notice-title" class="mt-1 text-lg font-bold text-gray-900 sm:text-xl">
+              Temporary Pause in Document Request Appointments
+            </h2>
+            <p class="mt-2 text-sm leading-relaxed text-gray-700 sm:text-base">
+              Please be advised that document request appointments will be paused from
+              <strong class="font-semibold text-amber-900">
+                <time datetime="2026-12-14">December 14, 2026</time> to
+                <time datetime="2027-01-04">January 4, 2027</time>
+              </strong>.
+            </p>
+            <p class="mt-2 text-sm text-gray-600">
+              Kindly plan your requests accordingly. Thank you for your patience and understanding.
             </p>
           </div>
         </div>
-          <!-- <div class="pt-2.5 pb-3 shadow-lg">
-            <ul
-              class="flex lasalle-green-text capitalize w-11/12 mx-auto text-xs"
-            >
-              <li>
-                <a href="/registrar" class="mr-1"> Home </a>
-              </li>
-              <li>
-                <i class="fas fa-caret-right mr-1"></i>
-                <a href="/" class="mr-1">University Registrar</a>
-              </li>
-            </ul>
-          </div> -->
-          
-        <div class="shadow-lg text-green-700">
-          <div class="lg:flex justify-between border-b border-gray-200 lg:pl-5">
-            <div
-              class="flex items-center capitalize text-xs lg:border-b-0 border-b lg:px-0 px-1.5 py-2"
-            >
-              <div>
-                <a href="/registrar" class="mr-2 hover:underline lg:h-10"
-                  >Home</a
-                >
-              </div>
-              <div>
-                <i class="fas fa-caret-right"></i>
-                <a
-                  href="/registrar/heu/appointment"
-                  class="mx-2 hover:underline lg:h-10"
-                  >HEU Document Request</a
-                >
-              </div>
-            </div>
-            <div class="flex hover:text-green-800 text-white bg-white h-full">
-              <!-- <div
-                class="hover:bg-green-800 border-x bg-white hover:text-white text-green-800 px-1 lg:px-4 lg:h-10 h-8 flex items-center capitalize text-xs lg:py-2 py-1 lg:w-fit w-full border-r"
-              >
-                <a href="/registrar" class="flex items-center w-fit mx-auto">
-                  <i class="fa fa-video-camera" aria-hidden="true"></i>
-                  <span class="ml-3 whitespace-nowrap">Demo Guide</span>
-                </a>
-              </div> -->
-              <div
-                class="hover:bg-green-800 border-x bg-white hover:text-white text-green-800 px-1 lg:px-4 lg:h-10 h-8 flex items-center capitalize text-xs lg:py-2 py-1 lg:w-fit w-full border-r"
-              >
-                <a
-                  href="/registrar/track"
-                  class="flex items-center w-fit mx-auto"
-                >
-                  <i class="fa fa-universal-access" aria-hidden="true"></i>
-                  <span class="ml-3 whitespace-nowrap">Track</span>
-                </a>
-              </div>
-              <div
-                class="hover:bg-green-800 border-x bg-white hover:text-white text-green-800 px-1 lg:px-4 lg:h-10 h-8 flex items-center capitalize text-xs lg:py-2 py-1 lg:w-fit w-full"
-              >
-                <a href="/login" class="flex items-center w-fit mx-auto">
-                  <i class="fa fa-user" aria-hidden="true"></i>
-                  <span class="ml-3 whitespace-nowrap">Admin Login</span>
-                </a>
-              </div>
-            </div>
-          </div>
-        </div>
-        </div>
-      </div>
+      </section>
       <div class="mt-5 w-11/12 lg:flex mx-auto bg-white mb-5 shadow-md">
         <div class="w-full items-center lg:flex lg:my-10">
           <div class="mx-auto lg:mt-0 lg:flex lg:gap-10 py-2">
-            <!-- <p class="text-xs font-bold text-green-700 py-20">Coming Soon ...</p> -->
-            <!-- href="/registrar/appointment" -->
-            <!-- href="https://registrar.lsu.edu.ph/appointment/" -->
              <!-- href="https://docs.google.com/forms/d/e/1FAIpQLScKiPI6dmHSdvE6FDtP93QElwu_JOOl_GNyUVdL2c6x_HllYg/viewform" -->
             <a
               href="/registrar/heu/appointment"
@@ -109,7 +57,3 @@
     <Footer />
   </div>
 </template>
-
-
-<style scoped>
-</style>

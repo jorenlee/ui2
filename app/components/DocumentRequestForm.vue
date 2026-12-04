@@ -1,7 +1,7 @@
 
 <script setup>
 import moment from "moment";
-import { ref, computed } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import _ from "lodash";
 
 const governmentIDFile = ref(null);
@@ -49,6 +49,35 @@ const maxBirthDate = computed(() => {
 const uploadedFilesCredential = ref([]);
 const selectedFilesCredential = ref([]);
 const isSubmitting = ref(false);
+
+// Auto-hide submit button during Registrar holiday pause: Dec 14, 2026 to Jan 4, 2027 (Asia/Manila)
+const PAUSE_START_DATE = "2026-12-14";
+const PAUSE_END_DATE = "2027-01-04";
+const nowTick = ref(Date.now());
+let pauseTimer = null;
+
+onMounted(() => {
+  pauseTimer = setInterval(() => {
+    nowTick.value = Date.now();
+  }, 60_000);
+});
+
+onBeforeUnmount(() => {
+  if (pauseTimer) clearInterval(pauseTimer);
+});
+
+const getManilaDateString = (timestamp) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(timestamp));
+
+const isSubmissionPaused = computed(() => {
+  const todayManila = getManilaDateString(nowTick.value);
+  return todayManila >= PAUSE_START_DATE && todayManila <= PAUSE_END_DATE;
+});
 
 // Phone helpers: keep country code and restrict digits
 const defaultContactPrefix = "+63";
@@ -225,6 +254,11 @@ const isFormValid = computed(() => {
   );
 });
 const submitForm = async () => {
+  if (isSubmissionPaused.value) {
+    showToast("Document request submissions are paused from December 14, 2026 to January 4, 2027.");
+    return;
+  }
+
   if (!governmentIDFile.value) {
     toasterValidNotice.value = true;
     return;
@@ -270,33 +304,8 @@ const submitForm = async () => {
 </script>
 <template>
   <div class="bg-gray-50">
-    <Header />
-    <div class="bg-green-700 lg:h-[200px] h-[130px]">
-      <p
-        class="font-bold uppercase text-white lg:text-2xl text-sm w-11/12 mx-auto lg:pt-28 pt-20"
-      >
-        REGISTRAR
-      </p>
-      <p class="text-xs w-11/12 mx-auto text-white">
-        Higher Education Registrar Appointment
-      </p>
-    </div>
 
-    <div
-      class="shadow-lg text-green-700 lg:flex border-gray-200 flex items-center capitalize text-xs lg:border-b-0 border-b px-2 py-3"
-    >
-      <div>
-        <a href="/registrar" class="mr-2 hover:underline lg:h-10">Home</a>
-      </div>
-      <div>
-        <i class="fas fa-caret-right"></i>
-        <a
-          href="/registrar/heu/appointment"
-          class="mx-2 hover:underline lg:h-10"
-          >HEU Appointment</a
-        >
-      </div>
-    </div>
+
 
     <transition name="fade">
       <div
@@ -959,7 +968,18 @@ const submitForm = async () => {
           Government Issued ID or Document is required.
         </div>
 
+        <div
+          v-if="isSubmissionPaused"
+          role="status"
+          class="mt-5 mb-1 mx-auto max-w-xl rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-center text-xs sm:text-sm font-semibold text-amber-900"
+        >
+          <i class="fa fa-calendar-times mr-1.5 text-amber-700"></i>
+          Online document request submissions are paused from
+          <strong>December 14, 2026</strong> to <strong>January 4, 2027</strong>.
+        </div>
+
         <button
+          v-if="!isSubmissionPaused"
           @click="submitForm"
           :disabled="!isFormValid || isSubmitting || isUploading"
           :class="[
@@ -982,6 +1002,5 @@ const submitForm = async () => {
       </div>
     </div>
     <ThankYouNotifFromFormSubmit v-if="thankYouDisplay" />
-    <Footer />
   </div>
 </template>
