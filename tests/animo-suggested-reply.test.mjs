@@ -20,6 +20,459 @@ const deferred = () => {
 const session = (id = 1, messages = [{ id: id * 10, sender: 'user', message: 'hii' }]) => ({ id, messages });
 const suggestion = (id = 10, reply = 'Hi! How can we help you today?') => ({ reply, for_user_message_id: id });
 
+test('moving and restoring a conversation updates lists and retains its resolved status', async () => {
+  let server = { ...session(), is_resolved: true, workflow_status: 'resolved', is_irrelevant: false };
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/relevance/')) {
+      server = { ...server, is_irrelevant: options.body.is_irrelevant,
+        workflow_status: options.body.is_irrelevant ? 'irrelevant' : 'resolved',
+        irrelevant_at: options.body.is_irrelevant ? '2026-12-05T03:00:00Z' : null };
+    }
+    return structuredClone(server);
+  }, { listSessions: () => [structuredClone(server)] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    await s.setSessionIrrelevant(true);
+    await settle();
+    assert.equal(s.irrelevantSessions.value.length, 1);
+    assert.equal(s.resolvedSessions.value.length, 0);
+    assert.equal(s.unresolvedSessions.value.length, 0);
+    assert.equal(s.suggestionTarget.value, null);
+    assert.deepEqual(s.detailSession.value.messages, session().messages);
+    s.activeTab.value = 'irrelevant';
+    await settle();
+    assert.equal(s.isSessionTab.value, true);
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [1]);
+    await s.openDetail({ id: 1 });
+    await s.setSessionIrrelevant(false);
+    await settle();
+    assert.equal(s.irrelevantSessions.value.length, 0);
+    assert.equal(s.resolvedSessions.value.length, 1);
+    assert.equal(s.detailSession.value.is_resolved, true);
+  } finally { subject.dispose(); }
+});
+
+test('irrelevant tab sorts newest moves first and removes hidden selected rows', async () => {
+  const rows = [
+    { id: 1, is_irrelevant: true, irrelevant_at: '2026-12-04T00:00:00Z' },
+    { id: 2, is_irrelevant: true, irrelevant_at: '2026-12-05T00:00:00Z', is_resolved: true },
+    { id: 3, workflow_status: 'replied' },
+  ];
+  const subject = panel(async () => ({}), { listSessions: () => rows });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [3];
+    s.activeTab.value = 'irrelevant';
+    await settle();
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [2, 1]);
+    assert.deepEqual(s.selectedSessionIds.value, []);
+    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [3]);
+    assert.equal(s.resolvedSessions.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('moving refuses unsent drafts and failed moves keep the original session', async () => {
+  const subject = panel(async url => {
+    if (url.endsWith('/relevance/')) throw new Error('offline');
+    if (url.endsWith('/suggested-reply/')) return suggestion();
+    return session();
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    s.adminReplyText.value = 'Unsent draft';
+    await s.setSessionIrrelevant(true);
+    assert.equal(subject.calls.filter(c => c.url.endsWith('/relevance/')).length, 0);
+    assert.equal(s.adminReplyText.value, 'Unsent draft');
+    s.adminReplyText.value = '';
+    await s.setSessionIrrelevant(true);
+    assert.equal(s.detailSession.value.is_irrelevant, undefined);
+    assert.equal(s.relevanceSaving.value, false);
+    assert.match(s.toast.value.message, /Failed to update/);
+  } finally { subject.dispose(); }
+});
+
+test('irrelevant conversations suppress suggestions, replies, and resolution changes', async () => {
+  const subject = panel(async () => ({ ...session(), is_irrelevant: true, workflow_status: 'irrelevant' }));
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    s.adminReplyText.value = 'Hello';
+    await s.sendAdminReply();
+    await s.setSessionResolved(true);
+    assert.equal(s.suggestionTarget.value, null);
+    assert.equal(subject.calls.length, 1);
+  } finally { subject.dispose(); }
+});
+
+test('a delayed session refresh cannot undo a completed move', async () => {
+  const stale = deferred();
+  let server = session(), refreshes = 0;
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/relevance/')) {
+      server = { ...server, is_irrelevant: options.body.is_irrelevant, workflow_status: 'irrelevant' };
+    }
+    if (url.endsWith('/suggested-reply/')) return suggestion();
+    return structuredClone(server);
+  }, { listSessions: () => ++refreshes === 2 ? stale.promise : [structuredClone(server)] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    const pending = s.fetchSessions({ silent: true });
+    await s.setSessionIrrelevant(true);
+    stale.resolve([session()]);
+    await pending;
+    await settle();
+    assert.equal(s.irrelevantSessions.value.length, 1);
+    assert.equal(s.detailSession.value.is_irrelevant, true);
+    assert.equal(s.unresolvedSessions.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('archiving and restoring preserves history and resolution while updating tab lists', async () => {
+  let server = { ...session(), visitor_email: 'visitor@example.com', is_resolved: true, workflow_status: 'resolved' };
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/archive/')) {
+      server = { ...server, is_archived: options.body.is_archived,
+        archived_at: options.body.is_archived ? '2026-12-05T12:00:00Z' : null,
+        workflow_status: options.body.is_archived ? 'archived' : 'resolved' };
+    }
+    return structuredClone(server);
+  }, { listSessions: () => [structuredClone(server)] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    await s.setSessionArchived(true);
+    await settle();
+    assert.equal(s.archivedSessions.value.length, 1);
+    assert.equal(s.resolvedSessions.value.length, 0);
+    assert.equal(s.unresolvedSessions.value.length, 0);
+    assert.equal(s.irrelevantSessions.value.length, 0);
+    assert.equal(s.suggestionTarget.value, null);
+    assert.equal(s.sessionStatusLabel(s.detailSession.value), 'Archived');
+    assert.deepEqual(s.detailSession.value.messages, session().messages);
+    s.activeTab.value = 'archived';
+    await settle();
+    assert.equal(s.isSessionTab.value, true);
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [1]);
+    await s.openDetail({ id: 1 });
+    await s.setSessionArchived(false);
+    await settle();
+    assert.equal(s.archivedSessions.value.length, 0);
+    assert.equal(s.resolvedSessions.value.length, 1);
+    assert.equal(s.detailSession.value.is_resolved, true);
+    assert.equal(s.detailSession.value.archived_at, null);
+  } finally { subject.dispose(); }
+});
+
+test('archived list sorts newest archived first and clears hidden selections', async () => {
+  const rows = [
+    { id: 1, is_archived: true, archived_at: '2026-12-04T00:00:00Z' },
+    { id: 2, is_archived: true, archived_at: '2026-12-05T00:00:00Z', is_resolved: true },
+    { id: 3, workflow_status: 'replied' },
+  ];
+  const subject = panel(async () => ({}), { listSessions: () => rows });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [3];
+    s.activeTab.value = 'archived';
+    await settle();
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [2, 1]);
+    assert.deepEqual(s.selectedSessionIds.value, []);
+    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [3]);
+    assert.equal(s.resolvedSessions.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('archived chats suppress suggestions, replies, resolution, and relevance changes', async () => {
+  const subject = panel(async () => ({ ...session(), is_archived: true, workflow_status: 'archived' }));
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    s.adminReplyText.value = 'Hello';
+    await s.sendAdminReply();
+    await s.setSessionResolved(true);
+    await s.setSessionIrrelevant(true);
+    assert.equal(s.suggestionTarget.value, null);
+    assert.equal(subject.calls.length, 1);
+  } finally { subject.dispose(); }
+});
+
+test('archiving refuses unsent drafts', async () => {
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion() : session());
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    s.adminReplyText.value = 'Unsent draft';
+    await s.setSessionArchived(true);
+    assert.equal(s.adminReplyText.value, 'Unsent draft');
+    assert.equal(subject.calls.filter(c => c.url.endsWith('/archive/')).length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('the archive shortcut also archives irrelevant conversations with email addresses', async () => {
+  let server = { ...session(), is_irrelevant: true, visitor_email: 'visitor@example.com', workflow_status: 'irrelevant' };
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/archive/')) server = { ...server, is_archived: options.body.is_archived,
+      workflow_status: options.body.is_archived ? 'archived' : 'irrelevant' };
+    return structuredClone(server);
+  }, { listSessions: () => [structuredClone(server)] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    await s.setSessionArchived(true);
+    await settle();
+    assert.equal(s.detailSession.value.is_archived, true);
+    assert.equal(s.detailSession.value.is_irrelevant, true);
+    assert.equal(s.archivedSessions.value.length, 1);
+    assert.equal(s.irrelevantSessions.value.length, 0);
+    await s.setSessionArchived(false);
+    await settle();
+    assert.equal(s.detailSession.value.workflow_status, 'irrelevant');
+    assert.equal(s.irrelevantSessions.value.length, 1);
+  } finally { subject.dispose(); }
+});
+
+test('failed archiving leaves the conversation active and reports the API error', async () => {
+  const subject = panel(async url => {
+    if (url.endsWith('/archive/')) throw { data: { detail: 'This conversation no longer exists. Refresh the list.' } };
+    return url.endsWith('/suggested-reply/') ? suggestion() : session();
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await s.setSessionArchived(true);
+    assert.equal(s.detailSession.value.is_archived, undefined);
+    assert.equal(s.archiveSaving.value, false);
+    assert.equal(s.toast.value.message, 'This conversation no longer exists. Refresh the list.');
+  } finally { subject.dispose(); }
+});
+
+test('a delayed poll cannot undo an archive and mutations are disabled during archiving', async () => {
+  const stale = deferred(), saving = deferred();
+  let server = session(), delayDetail = false;
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/archive/')) {
+      await saving.promise;
+      server = { ...server, is_archived: options.body.is_archived, workflow_status: 'archived' };
+      return structuredClone(server);
+    }
+    if (url.endsWith('/suggested-reply/')) return suggestion();
+    if (delayDetail) return stale.promise;
+    return structuredClone(server);
+  }, { listSessions: () => [structuredClone(server)] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    await settle();
+    delayDetail = true;
+    const polling = s.pollAdminData();
+    await settle();
+    const archiving = s.setSessionArchived(true);
+    assert.equal(s.workflowSaving.value, true);
+    await s.setSessionResolved(true);
+    await s.setSessionIrrelevant(true);
+    s.adminReplyText.value = 'Hello';
+    await s.sendAdminReply();
+    assert.equal(subject.calls.filter(c => /\/(resolution|relevance|reply)\/$/.test(c.url)).length, 0);
+    saving.resolve();
+    await archiving;
+    stale.resolve(session());
+    await polling;
+    await settle();
+    assert.equal(s.detailSession.value.is_archived, true);
+    assert.equal(s.archivedSessions.value.length, 1);
+    assert.equal(s.unresolvedSessions.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('bulk move updates selected rows, tab counts, and detail while preserving history', async () => {
+  for (const destination of ['archived', 'resolved', 'irrelevant']) {
+    let rows = [session(1), session(2), session(3)];
+    const subject = panel(async (url, options) => {
+      if (url.endsWith('/bulk-move/')) {
+        rows = rows.map(row => options.body.ids.includes(row.id) ? { ...row,
+          is_archived: destination === 'archived', is_resolved: destination === 'resolved',
+          is_irrelevant: destination === 'irrelevant', workflow_status: destination,
+        } : row);
+        return { moved_count: 2, destination, sessions: rows.filter(row => options.body.ids.includes(row.id))
+          .map(({ messages, ...row }) => row) };
+      }
+      if (url.endsWith('/suggested-reply/')) return suggestion();
+      return structuredClone(rows[0]);
+    }, { listSessions: () => structuredClone(rows) });
+    try {
+      const s = subject.state;
+      await s.fetchSessions();
+      await s.openDetail({ id: 1 });
+      s.selectedSessionIds.value = [1, 2];
+      s.bulkMoveDestination.value = destination;
+      await s.bulkMoveSessions();
+      await settle();
+      const request = subject.calls.find(call => call.url.endsWith('/bulk-move/'));
+      assert.deepEqual(request.options.body, { ids: [1, 2], destination });
+      assert.equal(request.options.retry, 0);
+      assert.equal(s.detailSession.value.workflow_status, destination);
+      assert.deepEqual(s.detailSession.value.messages, session().messages);
+      assert.equal(s[`${destination}Sessions`].value.length, 2);
+      assert.deepEqual(s.unresolvedSessions.value.map(row => row.id), [3]);
+      assert.deepEqual(s.selectedSessionIds.value, []);
+      assert.equal(s.bulkMoveDestination.value, '');
+      assert.equal(s.bulkMovingSessions.value, false);
+      assert.equal(s.toast.value.type, 'success');
+      assert.match(s.toast.value.message, /2 conversations moved/);
+    } finally { subject.dispose(); }
+  }
+});
+
+test('bulk move restores archived conversations to active lists using actual reply state', async () => {
+  let rows = [
+    { ...session(1), is_archived: true, workflow_status: 'archived' },
+    { ...session(2), is_archived: true, workflow_status: 'archived' },
+  ];
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/bulk-move/')) {
+      rows = rows.map(row => ({ ...row, is_archived: false, is_resolved: false,
+        archived_at: null, workflow_status: row.id === 1 ? 'replied' : 'open' }));
+      return { moved_count: 2, sessions: structuredClone(rows) };
+    }
+    return structuredClone(rows[0]);
+  }, { listSessions: () => structuredClone(rows) });
+  try {
+    const s = subject.state;
+    s.activeTab.value = 'archived';
+    await settle();
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1, 2];
+    s.bulkMoveDestination.value = 'sessions';
+    await s.bulkMoveSessions();
+    assert.equal(s.archivedSessions.value.length, 0);
+    assert.equal(s.unresolvedSessions.value.length, 2);
+    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [1]);
+  } finally { subject.dispose(); }
+});
+
+test('failed bulk validation retains the selection and displays the server reason', async () => {
+  const rows = [session(1), session(2)];
+  const detail = 'Some selected conversations no longer exist. Refresh the list and select again.';
+  const subject = panel(async url => {
+    if (url.endsWith('/bulk-move/')) throw { data: { detail, ineligible_ids: [2] } };
+    return session();
+  }, { listSessions: () => structuredClone(rows) });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1, 2];
+    s.bulkMoveDestination.value = 'archived';
+    await settle();
+    await s.bulkMoveSessions();
+    await settle();
+    assert.deepEqual(s.selectedSessionIds.value, [1, 2]);
+    assert.equal(s.bulkMoveDestination.value, 'archived');
+    assert.equal(s.bulkMoveError.value, detail);
+    assert.equal(s.archivedSessions.value.length, 0);
+    assert.equal(s.bulkMovingSessions.value, false);
+    s.selectedSessionIds.value = [1];
+    await settle();
+    assert.equal(s.bulkMoveError.value, '');
+  } finally { subject.dispose(); }
+});
+
+test('bulk moving protects the selected conversation draft and requires a destination', async () => {
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion() : session(), {
+    listSessions: () => [session()],
+  });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    s.selectedSessionIds.value = [1];
+    await s.bulkMoveSessions();
+    s.bulkMoveDestination.value = 'faqs';
+    await s.bulkMoveSessions();
+    s.bulkMoveDestination.value = 'archived';
+    s.adminReplyText.value = 'My unfinished reply';
+    await s.bulkMoveSessions();
+    assert.equal(subject.calls.filter(call => call.url.endsWith('/bulk-move/')).length, 0);
+    assert.equal(s.adminReplyText.value, 'My unfinished reply');
+    assert.match(s.toast.value.message, /Send or clear your draft/);
+  } finally { subject.dispose(); }
+});
+
+test('a pending bulk move prevents duplicate submissions and other workflow changes', async () => {
+  const pending = deferred();
+  let rows = [session()];
+  const subject = panel(async url => {
+    if (url.endsWith('/bulk-move/')) {
+      await pending.promise;
+      rows = [{ ...session(), is_archived: true, workflow_status: 'archived' }];
+      return { moved_count: 1, sessions: rows };
+    }
+    return url.endsWith('/suggested-reply/') ? suggestion() : session();
+  }, { listSessions: () => rows });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    s.selectedSessionIds.value = [1];
+    s.bulkMoveDestination.value = 'archived';
+    const moving = s.bulkMoveSessions();
+    assert.equal(s.workflowSaving.value, true);
+    await s.bulkMoveSessions();
+    await s.setSessionArchived(true);
+    await s.setSessionResolved(true);
+    await s.setSessionIrrelevant(true);
+    await s.bulkDeleteSessions();
+    assert.equal(subject.calls.filter(call => call.options?.method === 'POST' && call.url.endsWith('/bulk-move/')).length, 1);
+    assert.equal(subject.calls.filter(call => /\/(archive|resolution|relevance|bulk-delete)\/$/.test(call.url)).length, 0);
+    pending.resolve();
+    await moving;
+    assert.equal(s.workflowSaving.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('a delayed detail poll cannot undo a completed bulk move', async () => {
+  const stale = deferred();
+  let rows = [session()], delayDetail = false;
+  const subject = panel(async url => {
+    if (url.endsWith('/bulk-move/')) {
+      rows = [{ ...session(), is_archived: true, workflow_status: 'archived' }];
+      return { moved_count: 1, sessions: rows.map(({ messages, ...row }) => row) };
+    }
+    if (url.endsWith('/suggested-reply/')) return suggestion();
+    return delayDetail ? stale.promise : session();
+  }, { listSessions: () => structuredClone(rows) });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    await s.openDetail({ id: 1 });
+    await settle();
+    delayDetail = true;
+    const polling = s.pollAdminData();
+    await settle();
+    s.selectedSessionIds.value = [1];
+    s.bulkMoveDestination.value = 'archived';
+    await s.bulkMoveSessions();
+    stale.resolve(session());
+    await polling;
+    await settle();
+    assert.equal(s.detailSession.value.is_archived, true);
+    assert.deepEqual(s.detailSession.value.messages, session().messages);
+    assert.equal(s.archivedSessions.value.length, 1);
+    assert.equal(s.unresolvedSessions.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
 function panel(fetch, { listSessions = () => [] } = {}) {
   const calls = [], cleanup = [], scope = Vue.effectScope();
   const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'setTimeout',
@@ -70,6 +523,78 @@ test('suggests automatically, copies a draft, and sends only through Reply', asy
     assert.equal(s.suggestionTarget.value, null);
     assert.equal(s.suggestedReply.value, '');
     assert.equal(s.detailSession.value.messages.length, 2);
+  } finally { subject.dispose(); }
+});
+
+test('reply delivery feedback distinguishes email success, failure, and missing addresses', async () => {
+  for (const status of ['sent', 'failed', 'not_provided']) {
+    const subject = panel(async (url, options) => {
+      if (url.endsWith('/suggested-reply/')) return suggestion();
+      if (url.endsWith('/reply/')) return {
+        id: 11, sender: 'human', message: options.body.message,
+        email_delivery: { status, recipient: status === 'not_provided' ? null : 'visitor@example.com' },
+      };
+      return { ...session(), visitor_email: ' visitor@example.com ' };
+    });
+    try {
+      const s = subject.state;
+      await s.openDetail({ id: 1 });
+      assert.equal(s.visitorReplyEmail.value, 'visitor@example.com');
+      s.adminReplyText.value = 'Here is our reply.';
+      await s.sendAdminReply();
+      assert.equal(s.detailSession.value.messages.at(-1).sender, 'human');
+      assert.equal(s.adminReplyText.value, '');
+      assert.equal(subject.calls.find(c => c.url.endsWith('/reply/')).options.retry, 0);
+      if (status === 'sent') {
+        assert.equal(s.toast.value.type, 'success');
+        assert.match(s.toast.value.message, /emailed to visitor@example.com/);
+      } else if (status === 'failed') {
+        assert.equal(s.toast.value.type, 'warning');
+        assert.match(s.toast.value.message, /saved in chat, but the email could not be sent/);
+      } else {
+        assert.equal(s.toast.value.type, 'info');
+        assert.match(s.toast.value.message, /No valid visitor email/);
+      }
+    } finally { subject.dispose(); }
+  }
+});
+
+test('reply composer does not treat malformed visitor addresses as email recipients', async () => {
+  const subject = panel(async () => ({ ...session(), visitor_email: 'invalid address' }));
+  try {
+    await subject.state.openDetail({ id: 1 });
+    assert.equal(subject.state.visitorReplyEmail.value, '');
+  } finally { subject.dispose(); }
+});
+
+test('admin reply and polling retain the staff name and profile with a safe avatar fallback', async () => {
+  let server = session();
+  const reply = { id: 11, sender: 'human', message: 'Hello from tech support',
+    staff_name: 'Jo Renlee Luna', staff_avatar_url: 'https://example.com/jo.jpg' };
+  const subject = panel(async url => {
+    if (url.endsWith('/suggested-reply/')) return suggestion();
+    if (url.endsWith('/reply/')) {
+      server = { ...server, messages: [...server.messages, reply] };
+      return structuredClone(reply);
+    }
+    return structuredClone(server);
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    s.adminReplyText.value = reply.message;
+    await s.sendAdminReply();
+    assert.equal(s.detailSession.value.messages.at(-1).staff_name, 'Jo Renlee Luna');
+    await s.pollAdminData();
+    const message = s.detailSession.value.messages.at(-1);
+    assert.equal(s.staffDisplayName(message), 'Jo Renlee Luna');
+    assert.equal(s.staffAvatarUrl(message), reply.staff_avatar_url);
+    s.onStaffAvatarError(message);
+    assert.equal(s.staffAvatarUrl(message), '');
+    assert.equal(s.staffInitials(message), 'JR');
+    assert.equal(s.staffDisplayName({ sender: 'human' }), 'LSU Tech Support');
+    assert.equal(s.staffInitials({ sender: 'human' }), 'TS');
+    assert.equal(s.staffAvatarUrl({ ...reply, staff_avatar_url: 'javascript:alert(1)' }), '');
   } finally { subject.dispose(); }
 });
 
@@ -183,7 +708,7 @@ test('chat tabs filter and sort replied and resolved sessions with matching coun
   try {
     const s = subject.state;
     await s.fetchSessions();
-    assert.equal(s.filteredSessions.value.length, 5);
+    assert.equal(s.filteredSessions.value.length, 3);
     s.sessionPage.value = 9;
     s.selectedSessionIds.value = [1];
     s.activeTab.value = 'replied';
@@ -199,7 +724,7 @@ test('chat tabs filter and sort replied and resolved sessions with matching coun
     assert.equal(s.sessionStatusLabel(rows[4]), 'Resolved');
     s.activeTab.value = 'sessions';
     await settle();
-    assert.equal(s.filteredSessions.value.length, 5);
+    assert.equal(s.filteredSessions.value.length, 3);
   } finally { subject.dispose(); }
 });
 

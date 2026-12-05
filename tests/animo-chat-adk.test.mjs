@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const nr = createRequire(import.meta.resolve('nuxt'));
+const vr = createRequire(nr.resolve('vue'));
+const Vue = vr('vue');
+const { parse, compileScript, compileTemplate, compileStyle } = vr('@vue/compiler-sfc');
+const filename = new URL('../app/components/LSUAnimoAI.vue', import.meta.url);
+const { descriptor, errors } = parse(readFileSync(filename, 'utf8'));
+const compiled = compileScript(descriptor, { id: 'animo-chat-adk' }).content
+  .replace(/^import .* from ['"]vue['"];?\r?$/gm, '').replace('export default', 'return');
+
+function chat(fetch) {
+  const scope = Vue.effectScope();
+  const component = new Function('Vue', 'useRuntimeConfig', '$fetch',
+    `const { ref, computed, nextTick, onMounted, onUnmounted } = Vue;\n${compiled}`)(
+    { ...Vue, onMounted() {}, onUnmounted() {} },
+    () => ({ public: { apiUrl: 'https://example.com' } }), fetch,
+  );
+  return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
+}
+
+test('ADK chat component template and styles compile', () => {
+  assert.deepEqual(errors, []);
+  assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'animo-chat-adk' }).errors, []);
+  for (const style of descriptor.styles) {
+    assert.deepEqual(compileStyle({ source: style.content, filename: filename.pathname, id: 'animo-chat-adk', scoped: style.scoped }).errors, []);
+  }
+});
+
+test('unread counter counts incoming responses, ignores visitor messages, and does not repeat counts', async () => {
+  let history = [{ id: 1, sender: 'user', message: 'Hello' }];
+  const subject = chat(async () => ({ messages: structuredClone(history) }));
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'unread-chat';
+    await s.fetchHistory();
+    assert.equal(s.unread.value, 0);
+    history.push({ id: 2, sender: 'bot', message: 'How can I help?' });
+    await s.fetchHistory();
+    assert.equal(s.unread.value, 1);
+    assert.equal(s.unreadLabel.value, '1');
+    assert.equal(s.unreadDescription.value, '1 unread response');
+    await s.fetchHistory();
+    assert.equal(s.unread.value, 1);
+    s.isOpen.value = true;
+    s.isMinimized.value = true;
+    history.push({ id: 3, sender: 'human', message: 'Tech Support is here.' });
+    await s.fetchHistory();
+    assert.equal(s.unread.value, 2);
+    assert.equal(s.unreadDescription.value, '2 unread responses');
+    s.toggleMin();
+    assert.equal(s.unread.value, 0);
+    s.stopPolling();
+    history.push({ id: 4, sender: 'human', message: 'Another reply while you are reading.' });
+    await s.fetchHistory();
+    assert.equal(s.unread.value, 0);
+    s.unread.value = 125;
+    assert.equal(s.unreadLabel.value, '99+');
+    assert.equal(s.unreadDescription.value, '125 unread responses');
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('public history ignores staff identity and uses generic AI and Tech Support labels', async () => {
+  const reply = { id: 1, sender: 'human', message: 'Hello from tech support',
+    staff_name: 'Jo Renlee Luna', staff_avatar_url: 'https://example.com/jo.jpg' };
+  const subject = chat(async () => ({ messages: [reply] }));
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'staff-profile-chat';
+    await s.fetchHistory();
+    const message = s.messages.value[0];
+    assert.equal(message.staff_name, undefined);
+    assert.equal(message.staff_avatar_url, undefined);
+    assert.equal(s.publicSenderLabel(message), 'Tech Support');
+    assert.equal(s.publicSenderLabel(reply), 'Tech Support');
+    assert.equal(s.publicSenderLabel({ sender: 'bot' }), 'AI');
+    assert.equal(JSON.stringify(s.messages.value).includes(reply.staff_name), false);
+    assert.equal(JSON.stringify(s.messages.value).includes(reply.staff_avatar_url), false);
+  } finally { subject.dispose(); }
+});
+
+test('history refresh removes previously loaded staff metadata without requiring a new message', async () => {
+  const reply = { id: 1, sender: 'human', message: 'Hello' };
+  const subject = chat(async () => ({ messages: [reply] }));
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'staff-metadata-chat';
+    await s.fetchHistory();
+    s.messages.value[0].staff_name = 'Named Staff';
+    s.messages.value[0].staff_avatar_url = 'https://example.com/staff.jpg';
+    await s.fetchHistory();
+    assert.equal(s.messages.value.length, 1);
+    assert.equal(s.messages.value[0].staff_name, undefined);
+    assert.equal(s.messages.value[0].staff_avatar_url, undefined);
+    assert.equal(s.publicSenderLabel(s.messages.value[0]), 'Tech Support');
+  } finally { subject.dispose(); }
+});
+
+test('history reload retains the ADK reply and only official website citations', async () => {
+  const official = { url: 'https://lsu.edu.ph/enrollment', title: 'Enrollment' };
+  const subject = chat(async () => ({ messages: [{ id: 1, sender: 'bot', message: 'Visit Admissions.',
+    source: 'google_adk', sources: [official, { url: 'https://lsu.edu.ph.evil.test/phishing' }] }] }));
+  try {
+    subject.state.sessionId.value = 'existing-chat';
+    await subject.state.fetchHistory();
+    const message = subject.state.messages.value[0];
+    assert.equal(message.text, 'Visit Admissions.');
+    assert.equal(message.source, 'google_adk');
+    assert.deepEqual([...message.sources], [official]);
+    assert.equal(subject.state.sourceLabel(message.source).text, 'LSU Website');
+  } finally { subject.dispose(); }
+});
+
+test('FAQ-grounded ADK replies retain their label without adding website citations', async () => {
+  const subject = chat(async () => ({ messages: [{ id: 1, sender: 'bot', message: 'Here are the scholarship options.',
+    source: 'google_adk_faq', sources: [] }] }));
+  try {
+    subject.state.sessionId.value = 'faq-chat';
+    await subject.state.fetchHistory();
+    const message = subject.state.messages.value[0];
+    assert.equal(subject.state.sourceLabel(message.source).text, 'LSU FAQs');
+    assert.equal(message.sources.length, 0);
+    assert.equal(subject.state.renderText('<script>bad()</script>').includes('<script>'), false);
+  } finally { subject.dispose(); }
+});
+
+test('published website answers retain their citation when an AI provider is unavailable', async () => {
+  const official = { url: 'https://lsu.edu.ph/administration/bot', title: 'Board of Trustees' };
+  const subject = chat(async () => ({ messages: [{ id: 1, sender: 'bot', message: 'Published trustees and their roles.',
+    source: 'website', sources: [official], is_escalated: false }] }));
+  try {
+    subject.state.sessionId.value = 'trustee-chat';
+    await subject.state.fetchHistory();
+    const message = subject.state.messages.value[0];
+    assert.equal(subject.state.sourceLabel(message.source).text, 'LSU Website');
+    assert.deepEqual([...message.sources], [official]);
+    assert.equal(message.escalated, false);
+  } finally { subject.dispose(); }
+});
+
+test('sitemap fallback shows official links without claiming a staff escalation', async () => {
+  const source = { url: 'https://lsu.edu.ph/sitemap.xml', title: 'LSU website sitemap' };
+  const subject = chat(async () => ({ messages: [{ id: 1, sender: 'bot', message: 'These public LSU pages may help.',
+    source: 'website_links', sources: [source], is_escalated: false }] }));
+  try {
+    subject.state.sessionId.value = 'sitemap-chat';
+    await subject.state.fetchHistory();
+    const message = subject.state.messages.value[0];
+    assert.equal(subject.state.sourceLabel(message.source).text, 'LSU Website');
+    assert.equal(message.escalated, false);
+    assert.deepEqual([...message.sources], [source]);
+  } finally { subject.dispose(); }
+});
+
+test('FAQ-only replies and unknown-answer contact labels survive history reload', async () => {
+  const subject = chat(async () => ({ messages: [
+    { id: 1, sender: 'bot', message: 'The approved FAQ answer.', source: 'faq_exact', sources: [], is_escalated: false },
+    { id: 2, sender: 'bot', message: 'Please contact mcc@lsu.edu.ph.', source: 'fallback', sources: [], is_escalated: false },
+  ] }));
+  try {
+    subject.state.sessionId.value = 'faq-only-chat';
+    await subject.state.fetchHistory();
+    const [faq, unknown] = subject.state.messages.value;
+    assert.equal(subject.state.sourceLabel(faq.source).text, 'FAQ Match');
+    assert.equal(subject.state.sourceLabel(unknown.source).text, 'Contact MCC');
+    assert.equal(unknown.escalated, false);
+    assert.equal(faq.sources.length, 0);
+  } finally { subject.dispose(); }
+});

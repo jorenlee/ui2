@@ -171,6 +171,8 @@ const isSending    = ref(false)
 const isFetching   = ref(false)
 const chatBodyRef  = ref(null)
 const unread       = ref(0)
+const unreadLabel = computed(() => unread.value > 99 ? '99+' : String(unread.value))
+const unreadDescription = computed(() => `${unread.value} unread ${unread.value === 1 ? 'response' : 'responses'}`)
 
 const visitorName  = ref('')
 const visitorEmail = ref('')
@@ -193,6 +195,8 @@ const now = () =>
   new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
 
 // ─── REAL-TIME FETCH / HISTORY ─────────────────────────────────────────
+const publicSenderLabel = (msg) => msg.sender === 'human' ? 'Tech Support' : 'AI'
+
 const fetchHistory = async (silent = false) => {
   if (!sessionId.value || isFetching.value) return
   isFetching.value = true
@@ -209,10 +213,16 @@ const fetchHistory = async (silent = false) => {
             text: m.message,
             time: m.created_at_formatted,
             escalated: m.is_escalated,
+            source: m.source || '',
+            sources: officialSources(m.sources),
           }))
 
-          const nonTypingCount = messages.value.filter(m => !m.typing).length
-          if (mapped.length !== nonTypingCount || messages.value.length === 0) {
+          const current = messages.value.filter(m => !m.typing)
+          const nonTypingCount = current.length
+          const historyChanged = mapped.some((message, index) =>
+            message.id !== current[index]?.id || message.text !== current[index]?.text)
+          const containsStaffProfile = current.some(message => 'staff_name' in message || 'staff_avatar_url' in message)
+          if (mapped.length !== nonTypingCount || messages.value.length === 0 || historyChanged || containsStaffProfile) {
             const hadTyping = messages.value.some(m => m.typing)
             messages.value = mapped
             if (hadTyping && isSending.value) {
@@ -220,7 +230,7 @@ const fetchHistory = async (silent = false) => {
             }
 
             if (mapped.length > nonTypingCount && (!isOpen.value || isMinimized.value)) {
-              unread.value += (mapped.length - nonTypingCount)
+              unread.value += mapped.slice(nonTypingCount).filter(message => message.sender === 'bot' || message.sender === 'human').length
             }
 
             await nextTick()
@@ -247,7 +257,7 @@ const fetchHistory = async (silent = false) => {
 const startPolling = () => {
   stopPolling()
   pollTimer = setInterval(() => {
-    if (isOpen.value && !isMinimized.value && sessionId.value && !isSending.value) {
+    if (sessionId.value && !isSending.value && !isDeleting.value) {
       fetchHistory(true)
     }
   }, 3000)
@@ -273,6 +283,7 @@ onMounted(async () => {
     if (saved) {
       sessionId.value = saved
       await fetchHistory()
+      startPolling()
     }
     const savedW = parseInt(localStorage.getItem('lsuanimoai_box_w') || '0', 10)
     const savedH = parseInt(localStorage.getItem('lsuanimoai_box_h') || '0', 10)
@@ -347,7 +358,7 @@ const pickAgent = async (gender) => {
 
 const closeChat = () => {
   isOpen.value = false
-  stopPolling()
+  startPolling()
 }
 
 const toggleMin = () => {
@@ -760,6 +771,7 @@ const sendMessage = async () => {
       time: now(),
       escalated: res.escalated,
       source: res.source || '',
+      sources: officialSources(res.sources),
     })
     if (!isOpen.value || isMinimized.value) unread.value++
   } catch {
@@ -797,22 +809,37 @@ const sendQuick = (item) => {
 // ─── AI SOURCE LABEL ──────────────────────────────────────────────────
 const sourceLabel = (src) => {
   if (!src || src === 'greeting' || src === 'thanks') return null
+  if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (src === 'google_adk_faq') return { icon: 'fa fa-clipboard-check', text: 'LSU FAQs', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'gemini')        return { icon: 'fa fa-wand-magic-sparkles',  text: 'Gemini AI',        cls: 'text-blue-600 border-blue-200 bg-blue-50' }
   if (src === 'faq_exact')     return { icon: 'fa fa-clipboard-check',      text: 'FAQ Match',         cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'faq_fuzzy')     return { icon: 'fa fa-magnifying-glass',     text: 'Related FAQ',       cls: 'text-amber-700 border-amber-200 bg-amber-50' }
   if (src === 'computed')      return { icon: 'fa fa-calculator',           text: 'Auto-Computed',     cls: 'text-purple-700 border-purple-200 bg-purple-50' }
   if (src === 'human_request') return { icon: 'fa fa-user-tie',             text: 'Escalated to Staff', cls: 'text-rose-600 border-rose-200 bg-rose-50' }
-  if (src === 'fallback')      return { icon: 'fa fa-envelope',             text: 'Escalated to Staff',  cls: 'text-rose-600 border-rose-200 bg-rose-50' }
+  if (src === 'fallback')      return { icon: 'fa fa-envelope',             text: 'Contact MCC',        cls: 'text-rose-600 border-rose-200 bg-rose-50' }
   return null
 }
 
 // ─── RENDER TEXT ──────────────────────────────────────────────────────
+const officialSources = (sources) => {
+  if (!Array.isArray(sources)) return []
+  return sources.filter(source => {
+    try {
+      const url = new URL(source.url)
+      return url.protocol === 'https:' && ['lsu.edu.ph', 'www.lsu.edu.ph'].includes(url.hostname) &&
+        !url.username && !url.password && !url.port
+    } catch { return false }
+  }).slice(0, 5)
+}
+
 const renderText = (text) => {
   if (!text) return ''
   const escaped = text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 
   const formatted = escaped
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
@@ -942,14 +969,11 @@ onUnmounted(() => {
             <!-- Sheen sweep -->
             <span class="animo-sheen pointer-events-none absolute inset-0"></span>
 
-            <!-- Unread badge -->
-            <span
-              v-if="unread > 0"
-              class="absolute -top-0.5 -right-0.5 z-20 min-w-5 h-5 px-1.5 bg-rose-600 text-white text-[10px] font-black rounded-full flex items-center justify-center border-2 border-white shadow-md"
-            >
-              {{ unread > 99 ? '99+' : unread }}
-            </span>
           </button>
+          <!-- Keep the badge outside the clipped circular button. -->
+          <span v-if="unread > 0" class="unread-response-badge" role="status" aria-live="polite" :aria-label="unreadDescription">
+            {{ unreadLabel }}
+          </span>
 
           <!-- "Click me" label — hidden on small screens to save space -->
           <div class="mt-1.5 hidden sm:flex justify-center pointer-events-none">
@@ -1030,6 +1054,9 @@ onUnmounted(() => {
               <div class="relative w-10 h-10 sm:w-[120px] sm:h-[120px] rounded-full border-2 sm:border-[3px] border-white overflow-hidden shadow-lg sm:shadow-2xl ring-2 sm:ring-4 ring-emerald-400/40">
                 <img :src="agentAvatar" alt="LSU Agent" class="w-full h-full object-cover" />
               </div>
+              <span v-if="unread > 0" class="unread-response-badge" role="status" aria-live="polite" :aria-label="unreadDescription">
+                {{ unreadLabel }}
+              </span>
               <!-- Online dot -->
               <span class="absolute bottom-0 right-0 sm:bottom-1.5 sm:right-0.5 w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-emerald-400 border-2 border-white z-20">
                 <span class="absolute inset-0 rounded-full bg-emerald-300 animate-ping opacity-70"></span>
@@ -1224,18 +1251,11 @@ onUnmounted(() => {
               <!-- Bot / Staff avatar -->
               <div
                 v-if="msg.sender !== 'user'"
-                class="w-8 h-8 rounded-full overflow-hidden border border-slate-200 flex-shrink-0 shadow-sm"
-                :title="msg.sender === 'human' ? 'LSU Animo Chat AI' : 'LSU Animo AI'"
+                class="w-8 h-8 rounded-full overflow-hidden border border-emerald-200 bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center flex-shrink-0 shadow-sm"
+                :title="publicSenderLabel(msg)"
+                :aria-label="publicSenderLabel(msg)"
               >
-                <img
-                  v-if="msg.sender === 'bot'"
-                  :src="agentAvatar"
-                  alt="LSU Agent"
-                  class="w-full h-full object-cover"
-                />
-                <div v-else class="w-full h-full bg-emerald-700 flex items-center justify-center">
-                  <i class="fa fa-user-circle text-white text-sm"></i>
-                </div>
+                {{ msg.sender === 'human' ? 'TS' : 'AI' }}
               </div>
 
               <!-- Message Bubble -->
@@ -1247,10 +1267,9 @@ onUnmounted(() => {
                     : 'bg-white border border-slate-200/90 text-slate-800 rounded-bl-sm'
                 ]"
               >
-                <!-- Staff badge -->
-                <div v-if="msg.sender === 'human'" class="text-[10px] font-bold text-emerald-700 mb-1 flex items-center gap-1 border-b border-emerald-100 pb-0.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
-                  LSU Animo Chat AI
+                <!-- Public sender label -->
+                <div v-if="msg.sender !== 'user' && !msg.typing" class="text-[11px] font-bold text-emerald-700 mb-2 border-b border-emerald-100 pb-1">
+                  {{ publicSenderLabel(msg) }}
                 </div>
 
                 <!-- Typing indicator -->
@@ -1262,6 +1281,14 @@ onUnmounted(() => {
 
                 <!-- Text content -->
                 <div v-else class="break-words" v-html="renderText(msg.text)"></div>
+
+                <div v-if="msg.sender === 'bot' && msg.sources?.length" class="mt-2 pt-2 border-t border-emerald-100 text-[11px]">
+                  <div class="font-semibold text-emerald-800 mb-1">{{ msg.source === 'website_links' ? 'Related LSU pages' : 'Official LSU sources' }}</div>
+                  <a v-for="source in msg.sources" :key="source.url" :href="source.url" target="_blank" rel="noopener noreferrer"
+                     class="block underline text-emerald-700 hover:text-emerald-900 break-words mb-1">
+                    {{ source.title || source.url }} <i class="fa fa-external-link text-[9px]" aria-hidden="true"></i>
+                  </a>
+                </div>
 
                 <!-- Escalated notice -->
                 <div
@@ -1514,6 +1541,32 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.unread-response-badge {
+  position:absolute;
+  top:-5px;
+  right:-5px;
+  z-index:40;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  width:30px;
+  height:30px;
+  border:3px solid #fff;
+  border-radius:50%;
+  background:#dc2626;
+  color:#fff;
+  font-size:12px;
+  font-weight:800;
+  font-variant-numeric:tabular-nums;
+  line-height:1;
+  box-shadow:0 2px 8px rgba(127,29,29,.35);
+  pointer-events:none;
+}
+@media (min-width:640px) {
+  .unread-response-badge { width:36px;height:36px;font-size:13px; }
+}
+
 @keyframes animo-float {
   0%, 100% { transform: translateY(0); }
   50%       { transform: translateY(-6px); }
