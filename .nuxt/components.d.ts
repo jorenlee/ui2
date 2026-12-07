@@ -119,6 +119,7 @@ export const PetAwardModal: typeof import("../app/components/PetAwardModal.vue")
 export const PopularCourses: typeof import("../app/components/PopularCourses.vue")['default']
 export const ProcurementFooter: typeof import("../app/components/ProcurementFooter.vue")['default']
 export const ProcurementMenuBar: typeof import("../app/components/ProcurementMenuBar.vue")['default']
+export const RCACallToAction: typeof import("../app/components/RCACallToAction.vue")['default']
 export const RegistrarChatCommunicationModal: typeof import("../app/components/Registrar/ChatCommunicationModal.vue")['default']
 export const RegistrarDeleteConfirmationModal: typeof import("../app/components/Registrar/DeleteConfirmationModal.vue")['default']
 export const RegistrarDocumentPreparationModal: typeof import("../app/components/Registrar/DocumentPreparationModal.vue")['default']
@@ -161,6 +162,7 @@ export const TingogMagazine: typeof import("../app/components/TingogMagazine.vue
 export const ToggleDarkLightMode: typeof import("../app/components/ToggleDarkLightMode.vue")['default']
 export const TotalAmount: typeof import("../app/components/TotalAmount.vue")['default']
 export const TotalDonationNumberOnly: typeof import("../app/components/TotalDonationNumberOnly.vue")['default']
+export const UniversityAnnouncementCallToAction: typeof import("../app/components/UniversityAnnouncementCallToAction.vue")['default']
 export const UniversityCalendar: typeof import("../app/components/UniversityCalendar.vue")['default']
 export const UniversityDashboard: typeof import("../app/components/UniversityDashboard.vue")['default']
 export const UniversityFeedbackWidget: typeof import("../app/components/UniversityFeedbackWidget.vue")['default']
@@ -366,6 +368,7 @@ export const LazyPetAwardModal: LazyComponent<typeof import("../app/components/P
 export const LazyPopularCourses: LazyComponent<typeof import("../app/components/PopularCourses.vue")['default']>
 export const LazyProcurementFooter: LazyComponent<typeof import("../app/components/ProcurementFooter.vue")['default']>
 export const LazyProcurementMenuBar: LazyComponent<typeof import("../app/components/ProcurementMenuBar.vue")['default']>
+export const LazyRCACallToAction: LazyComponent<typeof import("../app/components/RCACallToAction.vue")['default']>
 export const LazyRegistrarChatCommunicationModal: LazyComponent<typeof import("../app/components/Registrar/ChatCommunicationModal.vue")['default']>
 export const LazyRegistrarDeleteConfirmationModal: LazyComponent<typeof import("../app/components/Registrar/DeleteConfirmationModal.vue")['default']>
 export const LazyRegistrarDocumentPreparationModal: LazyComponent<typeof import("../app/components/Registrar/DocumentPreparationModal.vue")['default']>
@@ -408,6 +411,7 @@ export const LazyTingogMagazine: LazyComponent<typeof import("../app/components/
 export const LazyToggleDarkLightMode: LazyComponent<typeof import("../app/components/ToggleDarkLightMode.vue")['default']>
 export const LazyTotalAmount: LazyComponent<typeof import("../app/components/TotalAmount.vue")['default']>
 export const LazyTotalDonationNumberOnly: LazyComponent<typeof import("../app/components/TotalDonationNumberOnly.vue")['default']>
+export const LazyUniversityAnnouncementCallToAction: LazyComponent<typeof import("../app/components/UniversityAnnouncementCallToAction.vue")['default']>
 export const LazyUniversityCalendar: LazyComponent<typeof import("../app/components/UniversityCalendar.vue")['default']>
 export const LazyUniversityDashboard: LazyComponent<typeof import("../app/components/UniversityDashboard.vue")['default']>
 export const LazyUniversityFeedbackWidget: LazyComponent<typeof import("../app/components/UniversityFeedbackWidget.vue")['default']>

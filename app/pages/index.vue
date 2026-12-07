@@ -1,5 +1,119 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
+import TUKIB from "~/components/TUKIB.vue";
+import OERAnnouncement from "~/components/OERAnnouncement.vue";
+import RCACallToAction from "~/components/RCACallToAction.vue";
+import UniversityAnnouncementCallToAction from "~/components/UniversityAnnouncementCallToAction.vue";
+
+const announcements = [
+  { label: 'TUKIB', component: TUKIB },
+  { label: 'OER', component: OERAnnouncement },
+  { label: 'RCA', component: RCACallToAction },
+  { label: 'Announcements', component: UniversityAnnouncementCallToAction },
+];
+const activeAnnouncement = ref(0);
+const announcementsHovered = ref(false);
+const announcementsFocused = ref(false);
+const announcementsRotating = computed(() => !announcementsHovered.value && !announcementsFocused.value);
+const announcementSlides = ref(null);
+const announcementFragments = ref(null);
+const announcementTransitioning = ref(false);
+const announcementDirection = ref(1);
+let announcementTimer;
+let announcementTransitionTimer;
+
+function createAnnouncementFragments() {
+  const slides = announcementSlides.value;
+  const overlay = announcementFragments.value;
+  const source = slides?.children[activeAnnouncement.value];
+  if (!source || !overlay) return false;
+
+  const { width, height } = slides.getBoundingClientRect();
+  if (!width || !height) return false;
+  const columns = width < 760 ? 4 : 6;
+  const rows = width < 760 ? 3 : 4;
+  const fragment = document.createDocumentFragment();
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const piece = document.createElement('div');
+      piece.className = 'hero-announcement-piece';
+      const left = width * column / columns;
+      const top = height * row / rows;
+      Object.assign(piece.style, {
+        left: `${left}px`, top: `${top}px`,
+        width: `${width / columns + 0.5}px`, height: `${height / rows + 0.5}px`,
+      });
+      piece.style.setProperty('--piece-delay', `${(column + row) * 28}ms`);
+
+      // Static, temporary copies let the actual content break into pieces.
+      // Components remain mounted only once; copied controls stay inert.
+      const snapshot = source.cloneNode(true);
+      snapshot.className = 'hero-announcement-snapshot';
+      snapshot.removeAttribute('id');
+      snapshot.removeAttribute('role');
+      snapshot.removeAttribute('aria-roledescription');
+      snapshot.removeAttribute('aria-label');
+      snapshot.setAttribute('aria-hidden', 'true');
+      snapshot.setAttribute('inert', '');
+      snapshot.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
+      Object.assign(snapshot.style, {
+        position: 'absolute', left: `${-left}px`, top: `${-top}px`,
+        width: `${width}px`, height: `${height}px`, pointerEvents: 'none',
+      });
+      piece.append(snapshot);
+      fragment.append(piece);
+    }
+  }
+  overlay.replaceChildren(fragment);
+  return true;
+}
+
+function showAnnouncement(direction = 1) {
+  if (announcementTransitioning.value) return;
+  announcementDirection.value = Math.sign(direction);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reducedMotion && createAnnouncementFragments()) {
+    announcementTransitioning.value = true;
+    announcementTransitionTimer = setTimeout(() => {
+      announcementFragments.value?.replaceChildren();
+      announcementTransitioning.value = false;
+    }, 1200);
+  }
+  activeAnnouncement.value = (activeAnnouncement.value + direction + announcements.length) % announcements.length;
+}
+
+function navigateAnnouncement(direction) {
+  showAnnouncement(direction);
+  startAnnouncementTimer();
+}
+
+function selectAnnouncement(index) {
+  if (index === activeAnnouncement.value) return;
+  navigateAnnouncement(index - activeAnnouncement.value);
+}
+
+function startAnnouncementTimer() {
+  clearInterval(announcementTimer);
+  announcementTimer = setInterval(() => {
+    if (announcementsRotating.value && !document.hidden) {
+      showAnnouncement(1);
+    }
+  }, 5000);
+}
+
+function handleAnnouncementFocusOut(event) {
+  announcementsFocused.value = event.currentTarget.contains(event.relatedTarget);
+}
+
+onMounted(() => {
+  startAnnouncementTimer();
+});
+onBeforeUnmount(() => {
+  clearInterval(announcementTimer);
+  clearTimeout(announcementTransitionTimer);
+  announcementFragments.value?.replaceChildren();
+});
 
 const config = useRuntimeConfig();
 const rcaPosts = ref([]);
@@ -47,114 +161,74 @@ useHead({
     <section id="hero" class="relative bg-white">
       <div class="flex flex-col">
         <Header />
-        <section id="rca-banner" aria-labelledby="rca-banner-title"
-          class="border-b-4 border-[#c9b878] via-[#f3e9ca] to-emerald-700 relative isolate flex items-center overflow-hidden bg-[#082e21] text-white">
-          <div class="w-full">
-            <div aria-hidden="true"
-              class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,#36734c80,transparent_60%),linear-gradient(115deg,transparent_50%,#b9a36312)]">
-            </div>
-            <div aria-hidden="true"
-              class="pointer-events-none absolute -right-24 -top-40 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/20">
-            </div>
-            <div aria-hidden="true"
-              class="pointer-events-none absolute -bottom-64 right-12 h-[30rem] w-[30rem] rounded-full border border-[#c9b878]/10">
-            </div>
-            <div class="relative mx-auto w-full max-w-7xl flex content-center px-5 py-8 lg:gap-12 gap-3">
-              <div class="lg:pr-44">
-                <div class="flex items-center  h-full">
-                  <div class="">
-                    <p
-                      class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm font-semibold tracking-wide text-[#e7d9aa]">
-
-                      <span>December 2&ndash;5, 2026</span>
-                      <span class="rounded-full border border-[#c9b878]/40 px-3 py-1">#RCA2026</span>
-
-                    </p>
-
-
-
-
-                    <h2 id="rca-banner-title"
-                      class="mt-3 text-xs font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-5xl">
-
-
-                      Risk, Compliance and Audit
-                      <br />
-                      <span class="font-serif font-normal  text-[#e7d9aa]">
-
-                        General Assembly
-
-
-                      </span>
-                    </h2>
-
-
-                    <div class="relative mt-6 flex flex-col items-start">
-
-                      <p class="lg:text-base text-xs lg:leading-relaxed text-emerald-50/90 lg:whitespace-nowrap lg:mb-0 mb-5">
-                        One Lasallian community, seen through your lens.
-
-
-                        Explore the assembly gallery and add your favorite memories.
-                      </p>
-                      <p class="text-sm font-semibold uppercase tracking-[0.14em] text-emerald-100">Shared moments.
-                        Lasting connections.</p>
-                      <p
-                        class="lg:text-xl text-xs font-bold leading-snug lg:mt-10 mt-3 lg:text-left text-center w-full">
-                        Be part of the memory wall.</p>
-
-                      <NuxtLink to="/rca"
-                        class="mt-5 inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full bg-[#e7d9aa] px-6 py-3 lg:text-base text-xs font-bold text-[#082e21] shadow-lg transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7d9aa] sm:w-auto ">
-                        <svg aria-hidden="true" class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none"
-                          stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                          <path
-                            d="M14.5 4h-5L7.5 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.5l-2-3Z" />
-                          <circle cx="12" cy="13" r="4" />
-                        </svg>
-                        Explore &amp; share moments
-                      </NuxtLink>
-
-                    </div>
-
-                  </div>
-
-                </div>
-
-              </div>
-              <figure class="mx-auto w-44 max-w-full sm:w-52 lg:w-56 xl:w-60">
-                <img src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/DLSP2026.jpg"
-                  alt="School logos of the De La Salle Philippines Lasallian community" width="360" height="720"
-                  class="block h-auto w-full rounded-xl border border-[#c9b878]/30 shadow-2xl" decoding="async" />
-              </figure>
-            </div>
-            <!-- <section v-if="rcaPhotos.length" aria-label="Photos from the RCA memory wall" class="rca-gallery relative w-full pb-6 sm:pb-8 hidden" :class="{ 'rca-gallery-paused': galleryPaused }">
-          <div class="mx-auto mb-4 flex max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
-            <p class="text-sm font-semibold tracking-wide text-[#e7d9aa]">From our community, with memories.</p>
-            <button type="button" class="rca-gallery-toggle inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-white/30 px-4 text-sm text-emerald-50 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e7d9aa]" :aria-pressed="galleryPaused" @click="galleryPaused = !galleryPaused">
-              <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor">
-                <path v-if="galleryPaused" d="m5 3 8 5-8 5V3Z" />
-                <path v-else d="M4 3h3v10H4zm5 0h3v10H9z" />
-              </svg>
-              {{ galleryPaused ? 'Resume gallery' : 'Pause gallery' }}
+        <div
+          class="hero-announcements"
+          :class="{ 'is-transitioning': announcementTransitioning }"
+          :style="{ '--slide-direction': announcementDirection }"
+          role="region"
+          aria-roledescription="carousel"
+          aria-label="Featured announcements"
+          @mouseenter="announcementsHovered = true"
+          @mouseleave="announcementsHovered = false"
+          @focusin="announcementsFocused = true"
+          @focusout="handleAnnouncementFocusOut"
+        >
+          <div class="hero-announcement-tabs" role="group" aria-label="Choose featured announcement">
+            <button
+              v-for="(announcement, index) in announcements"
+              :key="announcement.label"
+              type="button"
+              class="hero-announcement-tab"
+              :class="{ 'is-current': activeAnnouncement === index }"
+              :aria-label="`Show ${announcement.label} announcement`"
+              :aria-current="activeAnnouncement === index ? 'true' : undefined"
+              :aria-controls="`hero-announcement-${index}`"
+              :disabled="announcementTransitioning"
+              @click.stop.prevent="selectAnnouncement(index)"
+            >
+              <span class="hero-announcement-tab-line" aria-hidden="true"></span>
             </button>
           </div>
-          <div class="overflow-hidden">
-            <div class="rca-gallery-track">
-              <div v-for="copy in 2" :key="copy" class="rca-gallery-group" :aria-hidden="copy === 2 ? true : undefined" :inert="copy === 2 ? '' : null">
-                <NuxtLink v-for="(post, index) in galleryItems" :key="`${post.id}-${index}`" to="/rca" class="rca-gallery-card group relative block shrink-0 overflow-hidden rounded-xl border border-white/20 bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e7d9aa]" :tabindex="copy === 2 || index >= rcaPhotos.length ? -1 : 0" :aria-hidden="index >= rcaPhotos.length ? true : undefined" :data-duplicate="index >= rcaPhotos.length ? true : undefined">
-                  <img :src="post.photo_url" :alt="post.caption || `RCA memory shared by ${post.display_name || 'the community'}`" class="h-full w-full object-cover" decoding="async" @error="failedPhotos.push(post.photo_url)" />
-                  <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pb-3 pt-10">
-                    <p class="truncate text-sm font-semibold text-white">{{ post.display_name || 'RCA community' }}</p>
-                  </div>
-                </NuxtLink>
+          <div class="hero-announcement-stage">
+            <div id="hero-announcement-slides" ref="announcementSlides" class="hero-announcement-slides" :aria-live="announcementsRotating ? 'off' : 'polite'">
+              <div
+                v-for="(announcement, index) in announcements"
+                :id="`hero-announcement-${index}`"
+                :key="announcement.label"
+                class="hero-announcement-slide"
+                :class="{ 'is-active': activeAnnouncement === index }"
+                role="group"
+                aria-roledescription="slide"
+                :aria-label="`${index + 1} of ${announcements.length}: ${announcement.label}`"
+                :aria-hidden="activeAnnouncement !== index"
+                :inert="activeAnnouncement !== index"
+              >
+                <component :is="announcement.component" />
               </div>
             </div>
+            <div ref="announcementFragments" class="hero-announcement-fragments" aria-hidden="true" inert></div>
+            <button
+              type="button"
+              class="hero-announcement-arrow hero-announcement-arrow-left"
+              aria-label="Previous announcement"
+              aria-controls="hero-announcement-slides"
+              :disabled="announcementTransitioning"
+              @click.stop.prevent="navigateAnnouncement(-1)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m14 6-6 6 6 6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+            <button
+              type="button"
+              class="hero-announcement-arrow hero-announcement-arrow-right"
+              aria-label="Next announcement"
+              aria-controls="hero-announcement-slides"
+              :disabled="announcementTransitioning"
+              @click.stop.prevent="navigateAnnouncement(1)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m10 6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
           </div>
-        </section> -->
-
-          </div>
-
-        </section>
+        </div>
       </div>
       <!-- <div class="relative w-full overflow-hidden bg-white">
         <img
@@ -218,38 +292,12 @@ useHead({
       </div>
       <SDG />
     </section>
-    <TUKIB />
-    <OERAnnouncement />
+
+
+
     <TINGOG />
 
-    <section id="announcements" class="relative overflow-hidden">
-      <div class="bg-gradient-to-br from-[#031d03] via-[#042804] to-[#073a07] pt-12 sm:py-16 px-4 sm:px-6">
-        <div class="absolute -top-20 -right-20 w-72 h-72 bg-emerald-600/10 rounded-full blur-3xl pointer-events-none">
-        </div>
-        <div class="absolute -bottom-20 -left-20 w-72 h-72 bg-teal-500/10 rounded-full blur-3xl pointer-events-none">
-        </div>
-        <div
-          class="max-w-7xl mx-auto relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <span
-              class="inline-flex items-center gap-2 px-3 py-1 bg-emerald-900/80 text-emerald-300 text-xs font-bold uppercase tracking-widest rounded-full border border-emerald-700/40 mb-3">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Live Updates
-            </span>
-            <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-tight">
-              University <span
-                class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-teal-200">Announcements</span>
-            </h2>
-            <p class="text-emerald-200/70 text-xs sm:text-sm mt-1">
-              Stay updated with the latest news from La Salle University Ozamiz.
-            </p>
-          </div>
-        </div>
-        <div class="mx-auto relative z-10">
-          <Slider />
-        </div>
-      </div>
-    </section>
+
     <section id="calendar" class="bg-white py-2 sm:py-4">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-0">
         <div class="flex items-center gap-3 mb-1">
@@ -278,6 +326,245 @@ useHead({
 </template>
 
 <style scoped>
+.hero-announcements {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #082f25;
+}
+
+.hero-announcement-tabs {
+  display: flex;
+  background: #08251e;
+}
+
+.hero-announcement-tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 5px;
+  border: 0;
+  background: transparent;
+  color: #9ca3af;
+  font-size: clamp(.625rem, 1.2vw, .75rem);
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hero-announcement-tab-line {
+  position: absolute;
+  inset: auto 0 0;
+  height: 10px;
+  border-radius: 3px 3px 0 0;
+  background: #d1d5db33;
+  transition: background 250ms ease, box-shadow 250ms ease;
+}
+
+.hero-announcement-tab.is-current,
+.hero-announcement-tab:hover { color: #e5e7eb; }
+.hero-announcement-tab.is-current .hero-announcement-tab-line {
+  background: #e5e7eb;
+  box-shadow: 0 0 10px #e5e7eb30;
+}
+.hero-announcement-tab:focus-visible { outline: 2px solid #e5e7eb; outline-offset: -4px; }
+.hero-announcement-tab:disabled { cursor: wait; }
+
+.hero-announcement-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.hero-announcement-slides {
+  /* Keep nested image sliders and their links below the hero controls. */
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  display: flow-root;
+  overflow: hidden;
+}
+
+.hero-announcement-slide {
+  /* Only the active slide determines height; hidden slides stay mounted. */
+  position: absolute;
+  inset: 0 0 auto;
+  display: flow-root;
+  width: 100%;
+  min-width: 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hero-announcement-slide.is-active {
+  position: relative;
+  inset: auto;
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.is-transitioning .hero-announcement-slide.is-active {
+  animation: hero-announcement-enter 950ms cubic-bezier(.2, .7, .2, 1) both;
+}
+
+.hero-announcement-fragments {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 1600px;
+}
+
+/* Pieces are temporary DOM snapshots, so these selectors must reach them. */
+.hero-announcement-fragments :deep(.hero-announcement-piece) {
+  position: absolute;
+  overflow: hidden;
+  backface-visibility: hidden;
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: hero-announcement-tile-out 800ms cubic-bezier(.45, 0, .2, 1) both;
+  animation-delay: var(--piece-delay);
+}
+
+.hero-announcement-arrow {
+  position: absolute;
+  z-index: 3;
+  pointer-events: auto;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: clamp(2.75rem, 4vw, 3.5rem);
+  height: clamp(2.75rem, 4vw, 3.5rem);
+  border: 1px solid #ffffff80;
+  border-radius: 50%;
+  background: #041e18c9;
+  color: #fff;
+  box-shadow: 0 6px 24px #0003, inset 0 1px 0 #ffffff26;
+  backdrop-filter: blur(12px);
+  transform: translateY(-50%);
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.hero-announcement-arrow-left { left: clamp(.5rem, 1.25vw, 1.5rem); }
+.hero-announcement-arrow-right { right: clamp(.5rem, 1.25vw, 1.5rem); }
+.hero-announcement-arrow svg { width: 1.5rem; height: 1.5rem; pointer-events: none; }
+.hero-announcement-arrow:hover { background: #175b3e; border-color: #e5c578; }
+.hero-announcement-arrow:disabled { cursor: wait; }
+.hero-announcement-arrow:focus-visible { outline: 3px solid #e5c578; outline-offset: 4px; }
+
+@keyframes hero-announcement-enter {
+  from { opacity: .5; transform: translateX(calc(var(--slide-direction) * 1.5rem)) scale(1.025); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes hero-announcement-tile-out {
+  0%, 15% { opacity: 1; transform: rotateY(0) scale(1); }
+  100% { opacity: 0; transform: rotateY(calc(var(--slide-direction) * -85deg)) scale(.65); }
+}
+
+@media (max-width: 1023px) {
+  .hero-announcement-stage :deep(#rca-banner) {
+    height: auto;
+    min-height: 0;
+  }
+
+  .hero-announcement-stage :deep(#rca-banner > div > div:not([aria-hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+    padding: 2rem 1.25rem;
+  }
+
+  .hero-announcement-stage :deep(#rca-banner h2) {
+    font-size: clamp(2rem, 6vw, 3rem);
+    line-height: 1.15;
+  }
+
+  .hero-announcement-stage :deep(#rca-banner p) {
+    font-size: .875rem;
+    line-height: 1.65;
+  }
+
+  .hero-announcement-stage :deep(#rca-banner figure) {
+    width: min(13rem, 65vw);
+  }
+
+  .hero-announcement-stage :deep(#rca-banner figure img) {
+    max-height: 24rem;
+    object-fit: contain;
+  }
+}
+
+@media (max-width: 760px) {
+  .hero-announcement-stage :deep(#tukib-announcement),
+  .hero-announcement-stage :deep(#oer-announcement),
+  .hero-announcement-stage :deep(#rca-banner) {
+    height: auto;
+    min-height: 0;
+    padding-bottom: 3.5rem;
+  }
+
+  .hero-announcement-stage :deep(#tukib-banner-title) {
+    font-size: clamp(2.75rem, 11vw, 4.5rem);
+  }
+
+  .hero-announcement-stage :deep(.metau-shell) {
+    width: calc(100% - 2rem);
+    gap: 1.5rem;
+  }
+
+  .hero-announcement-stage :deep(.metau-grid) {
+    gap: 2rem;
+  }
+
+  .hero-announcement-stage :deep(.metau-copy h2) {
+    font-size: clamp(2rem, 8vw, 3rem);
+  }
+
+  .hero-announcement-stage :deep(.metau-art-caption) {
+    gap: clamp(.75rem, 4vw, 1.5rem);
+  }
+
+  .hero-announcement-stage :deep(#announcements > div) {
+    padding: 2rem 1rem 3.5rem;
+  }
+
+  .hero-announcement-stage :deep(#announcements .slider) {
+    padding-top: 1.5rem;
+  }
+
+  .hero-announcement-stage :deep(#announcements .testimonials) {
+    height: clamp(18rem, 110vw, 30rem);
+    min-height: 0;
+  }
+
+  .hero-announcement-stage :deep(#announcements .testimonials .item) {
+    width: min(100%, 28rem);
+    height: 100%;
+  }
+
+  .hero-announcement-stage :deep(#announcements .testimonials .item a) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .hero-announcement-stage :deep(#announcements .testimonials .item img) {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .hero-announcement-arrow {
+    top: auto;
+    bottom: .75rem;
+    transform: none;
+  }
+}
+
 .rca-gallery-track {
   display: flex;
   width: max-content;
@@ -310,6 +597,20 @@ useHead({
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hero-announcement-slide {
+    transition: none;
+    transform: none;
+  }
+
+  .is-transitioning .hero-announcement-slide.is-active,
+  .hero-announcement-fragments :deep(.hero-announcement-piece) {
+    animation: none;
+  }
+
+  .hero-announcement-fragments { display: none; }
+  .hero-announcement-arrow { transition: none; }
+  .hero-announcement-tab-line { transition: none; }
+
   .rca-gallery-track {
     animation: none;
     width: 100%;

@@ -119,6 +119,7 @@ interface _GlobalComponents {
   PopularCourses: typeof import("../../app/components/PopularCourses.vue")['default']
   ProcurementFooter: typeof import("../../app/components/ProcurementFooter.vue")['default']
   ProcurementMenuBar: typeof import("../../app/components/ProcurementMenuBar.vue")['default']
+  RCACallToAction: typeof import("../../app/components/RCACallToAction.vue")['default']
   RegistrarChatCommunicationModal: typeof import("../../app/components/Registrar/ChatCommunicationModal.vue")['default']
   RegistrarDeleteConfirmationModal: typeof import("../../app/components/Registrar/DeleteConfirmationModal.vue")['default']
   RegistrarDocumentPreparationModal: typeof import("../../app/components/Registrar/DocumentPreparationModal.vue")['default']
@@ -161,6 +162,7 @@ interface _GlobalComponents {
   ToggleDarkLightMode: typeof import("../../app/components/ToggleDarkLightMode.vue")['default']
   TotalAmount: typeof import("../../app/components/TotalAmount.vue")['default']
   TotalDonationNumberOnly: typeof import("../../app/components/TotalDonationNumberOnly.vue")['default']
+  UniversityAnnouncementCallToAction: typeof import("../../app/components/UniversityAnnouncementCallToAction.vue")['default']
   UniversityCalendar: typeof import("../../app/components/UniversityCalendar.vue")['default']
   UniversityDashboard: typeof import("../../app/components/UniversityDashboard.vue")['default']
   UniversityFeedbackWidget: typeof import("../../app/components/UniversityFeedbackWidget.vue")['default']
@@ -366,6 +368,7 @@ interface _GlobalComponents {
   LazyPopularCourses: LazyComponent<typeof import("../../app/components/PopularCourses.vue")['default']>
   LazyProcurementFooter: LazyComponent<typeof import("../../app/components/ProcurementFooter.vue")['default']>
   LazyProcurementMenuBar: LazyComponent<typeof import("../../app/components/ProcurementMenuBar.vue")['default']>
+  LazyRCACallToAction: LazyComponent<typeof import("../../app/components/RCACallToAction.vue")['default']>
   LazyRegistrarChatCommunicationModal: LazyComponent<typeof import("../../app/components/Registrar/ChatCommunicationModal.vue")['default']>
   LazyRegistrarDeleteConfirmationModal: LazyComponent<typeof import("../../app/components/Registrar/DeleteConfirmationModal.vue")['default']>
   LazyRegistrarDocumentPreparationModal: LazyComponent<typeof import("../../app/components/Registrar/DocumentPreparationModal.vue")['default']>
@@ -408,6 +411,7 @@ interface _GlobalComponents {
   LazyToggleDarkLightMode: LazyComponent<typeof import("../../app/components/ToggleDarkLightMode.vue")['default']>
   LazyTotalAmount: LazyComponent<typeof import("../../app/components/TotalAmount.vue")['default']>
   LazyTotalDonationNumberOnly: LazyComponent<typeof import("../../app/components/TotalDonationNumberOnly.vue")['default']>
+  LazyUniversityAnnouncementCallToAction: LazyComponent<typeof import("../../app/components/UniversityAnnouncementCallToAction.vue")['default']>
   LazyUniversityCalendar: LazyComponent<typeof import("../../app/components/UniversityCalendar.vue")['default']>
   LazyUniversityDashboard: LazyComponent<typeof import("../../app/components/UniversityDashboard.vue")['default']>
   LazyUniversityFeedbackWidget: LazyComponent<typeof import("../../app/components/UniversityFeedbackWidget.vue")['default']>

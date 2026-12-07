@@ -40,7 +40,7 @@ const displayName = ref(''), caption = ref(''), hashtagInput = ref('#RCA2026');
 const privacyConsent = ref(true);
 const photos = ref([]), photoInput = ref(null), nameInput = ref(null);
 const draggedPhotoUrl = ref(''), dropTargetUrl = ref('');
-const maxPhotos = 30;
+const maxPhotos = 100;
 const maxPhotoSizeMB = 50;
 const uploading = ref(false), entryError = ref(''), entrySuccess = ref('');
 const photoDialog = ref(null), selectedPost = ref(null);
@@ -58,7 +58,7 @@ const controllers = new Set();
 async function request(url, options = {}) {
   const controller = new AbortController();
   controllers.add(controller);
-  const timeout = setTimeout(() => controller.abort(), options.method === 'POST' ? 120000 : 20000);
+  const timeout = setTimeout(() => controller.abort(), options.method === 'POST' ? 300000 : 20000);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal, cache: 'no-store' });
     const data = await response.json().catch(() => ({}));
