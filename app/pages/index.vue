@@ -4,12 +4,16 @@ import TUKIB from "~/components/TUKIB.vue";
 import OERAnnouncement from "~/components/OERAnnouncement.vue";
 import RCACallToAction from "~/components/RCACallToAction.vue";
 import UniversityAnnouncementCallToAction from "~/components/UniversityAnnouncementCallToAction.vue";
+import AnimoRunStoreCallToAction from "~/components/AnimoRunStoreCallToAction.vue";
 
 const announcements = [
+    {
+  label: 'Animo Run Store', component: AnimoRunStoreCallToAction   
+  },
   { label: 'TUKIB', component: TUKIB },
   { label: 'OER', component: OERAnnouncement },
   { label: 'RCA', component: RCACallToAction },
-  { label: 'Announcements', component: UniversityAnnouncementCallToAction },
+  { label: 'Announcements', component: UniversityAnnouncementCallToAction }, 
 ];
 const activeAnnouncement = ref(0);
 const announcementsHovered = ref(false);

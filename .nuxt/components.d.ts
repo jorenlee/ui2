@@ -23,6 +23,7 @@ export const AnimoRunInventory: typeof import("../app/components/AnimoRun/Invent
 export const AnimoRunMyRuns: typeof import("../app/components/AnimoRun/MyRuns.vue")['default']
 export const AnimoRunRegistrationForm: typeof import("../app/components/AnimoRun/RegistrationForm.vue")['default']
 export const AnimoRunRunnerList: typeof import("../app/components/AnimoRun/RunnerList.vue")['default']
+export const AnimoRunStoreCallToAction: typeof import("../app/components/AnimoRunStoreCallToAction.vue")['default']
 export const Banner: typeof import("../app/components/Banner.vue")['default']
 export const BlogPosting: typeof import("../app/components/BlogPosting.vue")['default']
 export const BorrowOfficesKey: typeof import("../app/components/BorrowOfficesKey/index.vue")['default']
@@ -272,6 +273,7 @@ export const LazyAnimoRunInventory: LazyComponent<typeof import("../app/componen
 export const LazyAnimoRunMyRuns: LazyComponent<typeof import("../app/components/AnimoRun/MyRuns.vue")['default']>
 export const LazyAnimoRunRegistrationForm: LazyComponent<typeof import("../app/components/AnimoRun/RegistrationForm.vue")['default']>
 export const LazyAnimoRunRunnerList: LazyComponent<typeof import("../app/components/AnimoRun/RunnerList.vue")['default']>
+export const LazyAnimoRunStoreCallToAction: LazyComponent<typeof import("../app/components/AnimoRunStoreCallToAction.vue")['default']>
 export const LazyBanner: LazyComponent<typeof import("../app/components/Banner.vue")['default']>
 export const LazyBlogPosting: LazyComponent<typeof import("../app/components/BlogPosting.vue")['default']>
 export const LazyBorrowOfficesKey: LazyComponent<typeof import("../app/components/BorrowOfficesKey/index.vue")['default']>
