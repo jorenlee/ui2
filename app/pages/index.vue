@@ -5,6 +5,7 @@ import OERAnnouncement from "~/components/OERAnnouncement.vue";
 import RCACallToAction from "~/components/RCACallToAction.vue";
 import UniversityAnnouncementCallToAction from "~/components/UniversityAnnouncementCallToAction.vue";
 import AnimoRunStoreCallToAction from "~/components/AnimoRunStoreCallToAction.vue";
+import EnrollNowCallToAction from "~/components/EnrollNowCallToAction.vue";
 
 const announcements = [
     {
@@ -13,7 +14,9 @@ const announcements = [
   { label: 'TUKIB', component: TUKIB },
   { label: 'OER', component: OERAnnouncement },
   { label: 'RCA', component: RCACallToAction },
-  { label: 'Announcements', component: UniversityAnnouncementCallToAction }, 
+  { label: 'Announcements', component: UniversityAnnouncementCallToAction },
+  { label: 'EnrollNowCallToAction', component: EnrollNowCallToAction },  
+  
 ];
 const activeAnnouncement = ref(0);
 const announcementsHovered = ref(false);
@@ -262,13 +265,7 @@ useHead({
         </div>
         <div class="absolute inset-x-0 bottom-0 h-12 sm:h-24 bg-gradient-to-t from-slate-900/15 to-transparent pointer-events-none"></div>
       </div> -->
-      <!-- <section id="animo-run-banner" class="relative w-full overflow-hidden bg-white">
-          <img
-            src="https://lsu-media-styles.sgp1.digitaloceanspaces.com/LSU%20Enrollment%20AY2627%20White%20BG.webp"
-            alt="Enrollment for AY2627"
-            class="w-full h-auto object-contain"
-          />
-      </section> -->
+
       <div class="lg:hidden w-full z-20">
         <Shortcuts />
       </div>

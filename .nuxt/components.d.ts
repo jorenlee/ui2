@@ -72,6 +72,7 @@ export const ETCServices: typeof import("../app/components/ETC/Services.vue")['d
 export const ETCStudioRental: typeof import("../app/components/ETC/StudioRental.vue")['default']
 export const ETCTeam: typeof import("../app/components/ETC/Team.vue")['default']
 export const ETC: typeof import("../app/components/ETC/index.vue")['default']
+export const EnrollNowCallToAction: typeof import("../app/components/EnrollNowCallToAction.vue")['default']
 export const EnrollmentMenuBar: typeof import("../app/components/EnrollmentMenuBar.vue")['default']
 export const FAQs: typeof import("../app/components/FAQs/index.vue")['default']
 export const Footer: typeof import("../app/components/Footer.vue")['default']
@@ -322,6 +323,7 @@ export const LazyETCServices: LazyComponent<typeof import("../app/components/ETC
 export const LazyETCStudioRental: LazyComponent<typeof import("../app/components/ETC/StudioRental.vue")['default']>
 export const LazyETCTeam: LazyComponent<typeof import("../app/components/ETC/Team.vue")['default']>
 export const LazyETC: LazyComponent<typeof import("../app/components/ETC/index.vue")['default']>
+export const LazyEnrollNowCallToAction: LazyComponent<typeof import("../app/components/EnrollNowCallToAction.vue")['default']>
 export const LazyEnrollmentMenuBar: LazyComponent<typeof import("../app/components/EnrollmentMenuBar.vue")['default']>
 export const LazyFAQs: LazyComponent<typeof import("../app/components/FAQs/index.vue")['default']>
 export const LazyFooter: LazyComponent<typeof import("../app/components/Footer.vue")['default']>
