@@ -50,9 +50,9 @@ const uploadedFilesCredential = ref([]);
 const selectedFilesCredential = ref([]);
 const isSubmitting = ref(false);
 
-// Auto-hide submit button during Registrar holiday pause: Dec 14, 2026 to Jan 4, 2027 (Asia/Manila)
-const PAUSE_START_DATE = "2026-12-14";
-const PAUSE_END_DATE = "2027-01-04";
+// Auto-hide submit button during Registrar holiday pause: Dec 10, 2026 to Jan 5, 2027 (Asia/Manila)
+const PAUSE_START_DATE = "2026-12-10";
+const PAUSE_END_DATE = "2027-01-05";
 const nowTick = ref(Date.now());
 let pauseTimer = null;
 
@@ -255,7 +255,7 @@ const isFormValid = computed(() => {
 });
 const submitForm = async () => {
   if (isSubmissionPaused.value) {
-    showToast("Document request submissions are paused from December 14, 2026 to January 4, 2027.");
+    showToast("Document request submissions are paused from December 10, 2026 to January 5, 2027.");
     return;
   }
 
@@ -975,7 +975,7 @@ const submitForm = async () => {
         >
           <i class="fa fa-calendar-times mr-1.5 text-amber-700"></i>
           Online document request submissions are paused from
-          <strong>December 14, 2026</strong> to <strong>January 4, 2027</strong>.
+          <strong>December 10, 2026</strong> to <strong>January 5, 2027</strong>.
         </div>
 
         <button

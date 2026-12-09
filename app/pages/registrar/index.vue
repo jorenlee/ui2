@@ -26,8 +26,8 @@ const breadcrumbItems = [
             <p class="mt-2 text-sm leading-relaxed text-gray-700 sm:text-base">
               Please be advised that document request appointments will be paused from
               <strong class="font-semibold text-amber-900">
-                <time datetime="2026-12-14">December 14, 2026</time> to
-                <time datetime="2027-01-04">January 4, 2027</time>
+                <time datetime="2026-12-10">December 10, 2026</time> to
+                <time datetime="2027-01-05">January 5, 2027</time>
               </strong>.
             </p>
             <p class="mt-2 text-sm text-gray-600">
