@@ -8,15 +8,12 @@ import AnimoRunStoreCallToAction from "~/components/AnimoRunStoreCallToAction.vu
 import EnrollNowCallToAction from "~/components/EnrollNowCallToAction.vue";
 
 const announcements = [
-    {
-  label: 'Animo Run Store', component: AnimoRunStoreCallToAction   
-  },
+  { label: 'Announcements', component: UniversityAnnouncementCallToAction },
+  { label: 'Animo Run Store', component: AnimoRunStoreCallToAction },
   { label: 'TUKIB', component: TUKIB },
   { label: 'OER', component: OERAnnouncement },
-  { label: 'RCA', component: RCACallToAction },
-  { label: 'Announcements', component: UniversityAnnouncementCallToAction },
   { label: 'EnrollNowCallToAction', component: EnrollNowCallToAction },  
-  
+  // { label: 'RCA', component: RCACallToAction },
 ];
 const activeAnnouncement = ref(0);
 const announcementsHovered = ref(false);
