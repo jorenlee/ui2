@@ -183,12 +183,20 @@ let pollTimer = null
 // ─── QUICK REPLIES ────────────────────────────────────────────────────
 const quickReplies = [
   { icon: 'fa fa-coins', label: 'Tuition fees', prompt: 'How much are your tuition fee/s?' },
+  { icon: 'fa fa-calculator', label: 'Tuition computation', prompt: 'How is my full-semester tuition computed?' },
+  { icon: 'fa fa-credit-card', label: 'Pay tuition', prompt: 'How do I pay fees? (Tuition, registration, admission etc.)' },
+  { icon: 'fa fa-bullhorn', label: 'MCC office', prompt: 'What is MCC?' },
+  { icon: 'fa fa-shield-halved', label: 'Bank details & privacy', prompt: 'How should I send sensitive information or bank account details?' },
   { icon: 'fa fa-clipboard-list', label: 'Enrollment steps', prompt: 'What are the enrollment steps?' },
   { icon: 'fa fa-graduation-cap', label: 'Admission requirements', prompt: 'What are your admission requirements?' },
+  { icon: 'fa fa-book-open', label: 'Subjects & programs', prompt: 'What college programs do you offer?' },
   { icon: 'fa fa-award', label: 'Scholarship programs', prompt: 'What scholarships do you offer?' },
   { icon: 'fa fa-phone', label: 'Contact information', prompt: 'How do I contact your offices?' },
   { icon: 'fa fa-calendar-days', label: 'Academic calendar', prompt: 'What is your schedule for events?' },
   { icon: 'fa fa-building-columns', label: 'Campus services', prompt: 'How to get my school documents? (TOR/Diploma/Form 137 etc.)' },
+  { icon: 'fa fa-file-lines', label: 'TOR & document requests', prompt: 'How do I request a Transcript of Records or TOR ?' },
+  { icon: 'fa fa-hands-helping', label: 'Being Lasallian', prompt: 'How to be a Lasallian?' },
+  { icon: 'fa fa-language', label: 'English at LSU', prompt: 'Is LSU English speaking?' },
 ]
 
 const now = () =>
@@ -1171,7 +1179,7 @@ onUnmounted(() => {
             </div>
 
             <p class="text-[10px] text-slate-400 mt-1">You can change this anytime from the settings.</p>
-            <p class="text-[9px] text-slate-400/70 mt-2"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> This AI chatbot does not collect any personal and sensitive data or information.</p>
+            <p class="text-[9px] text-slate-400/70 mt-2"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> Please do not share bank account details or sensitive information here. Use the responsible office's official email and state the purpose of your request.</p>
           </div>
 
           <!-- NAME STEP ─────────────────────────────────────────────── -->
@@ -1451,7 +1459,7 @@ onUnmounted(() => {
           <!-- ── FOOTER ────────────────────────────────────────────── -->
           <div class="py-1.5 text-center text-[10px] text-slate-400 border-t border-slate-100 bg-white flex-shrink-0 select-none">
             <div>Powered by <strong class="text-emerald-700">NPCC</strong> · La Salle University Ozamiz, Inc.</div>
-            <div class="text-[9px] text-slate-400/80 mt-0.5"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> This AI chatbot does not collect any personal and sensitive data or information.</div>
+            <div class="text-[9px] text-slate-400/80 mt-0.5"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> Please do not share bank account details or sensitive information here. Use the responsible office's official email and state the purpose of your request.</div>
           </div>
 
         </template>
