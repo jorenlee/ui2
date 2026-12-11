@@ -291,6 +291,11 @@ const toggleAllSessions = () => {
 
 // ─── FAQs ─────────────────────────────────────────────────────────────
 const faqs = ref([])
+const responseCategory = 'Animo Chat Response'
+const isResponseTab = computed(() => activeTab.value === 'responses')
+const responseFaqs = computed(() => faqs.value.filter(faq => faq.category === responseCategory))
+const universityFaqs = computed(() => faqs.value.filter(faq => faq.category !== responseCategory))
+const displayedFaqs = computed(() => isResponseTab.value ? responseFaqs.value : universityFaqs.value)
 const faqsLoading = ref(false)
 const faqsError = ref('')
 
@@ -303,7 +308,7 @@ const selectedFaqIds = ref([])
 const bulkDeletingFaqs = ref(false)
 
 const defaultFaqForm = () => ({
-  question: '', answer: '', keywords: '', category: 'General', is_active: true, priority: 0,
+  question: '', answer: '', keywords: '', category: isResponseTab.value ? responseCategory : 'General', is_active: true, priority: 0,
 })
 const faqForm = ref(defaultFaqForm())
 
@@ -390,15 +395,15 @@ const bulkDeleteFaqs = async () => {
 }
 
 const allFaqsSelected = computed(() =>
-  faqs.value.length > 0 &&
-  faqs.value.every(f => selectedFaqIds.value.includes(f.id))
+  displayedFaqs.value.length > 0 &&
+  displayedFaqs.value.every(f => selectedFaqIds.value.includes(f.id))
 )
 
 const toggleAllFaqs = () => {
   if (allFaqsSelected.value) {
     selectedFaqIds.value = []
   } else {
-    selectedFaqIds.value = faqs.value.map(f => f.id)
+    selectedFaqIds.value = displayedFaqs.value.map(f => f.id)
   }
 }
 
@@ -715,10 +720,11 @@ onUnmounted(() => {
 watch(activeTab, (tab) => {
   sessionPage.value = 1
   selectedSessionIds.value = []
+  selectedFaqIds.value = []
   showDetail.value = false
   detailRequestId++
   if (isSessionTab.value) fetchSessions()
-  if (tab === 'faqs') fetchFaqs()
+  if (tab === 'faqs' || tab === 'responses') fetchFaqs()
   if (tab === 'stats') fetchStats()
 })
 
@@ -822,7 +828,11 @@ const formatMessage = (message) => {
       </button>
       <button :class="['tab-btn', activeTab === 'faqs' ? 'tab-active' : '']" @click="activeTab = 'faqs'">
         <i class="fa fa-question-circle"></i> FAQ Manager
-        <span class="tab-badge">{{ faqs.length }}</span>
+        <span class="tab-badge">{{ universityFaqs.length }}</span>
+      </button>
+      <button :class="['tab-btn', activeTab === 'responses' ? 'tab-active' : '']" @click="activeTab = 'responses'">
+        <i class="fa fa-comment-dots"></i> Animo Chat Response
+        <span class="tab-badge">{{ responseFaqs.length }}</span>
       </button>
       <button :class="['tab-btn', activeTab === 'replied' ? 'tab-active' : '']" @click="activeTab = 'replied'">
         <i class="fa fa-headset"></i> Newly replied by Tech Support
@@ -1069,7 +1079,8 @@ const formatMessage = (message) => {
     <!-- ════════════════════════════════════════ -->
     <!-- TAB: FAQ MANAGER                        -->
     <!-- ════════════════════════════════════════ -->
-    <div v-if="activeTab === 'faqs'" class="tab-content">
+    <div v-if="activeTab === 'faqs' || isResponseTab" class="tab-content">
+      <p v-if="isResponseTab" class="response-tab-note">Manage greetings and everyday conversation replies. Add alternate phrases as comma-separated keywords. Changes apply to the next message.</p>
 
       <!-- Toolbar -->
       <div class="toolbar">
@@ -1078,7 +1089,7 @@ const formatMessage = (message) => {
           <i class="fa fa-trash"></i> Delete {{ selectedFaqIds.length }}
         </button>
         <button class="btn-primary" @click="openCreateFaq">
-          <i class="fa fa-plus"></i> Add FAQ
+          <i class="fa fa-plus"></i> {{ isResponseTab ? 'Add response' : 'Add FAQ' }}
         </button>
       </div>
 
@@ -1091,7 +1102,8 @@ const formatMessage = (message) => {
             <tr>
               <th><input type="checkbox" :checked="allFaqsSelected" :indeterminate="selectedFaqIds.length > 0 && !allFaqsSelected" @change="toggleAllFaqs" /></th>
               <th>#</th>
-              <th>Question</th>
+              <th>{{ isResponseTab ? 'Phrase / Greeting' : 'Question' }}</th>
+              <th v-if="isResponseTab">Reply</th>
               <th>Category</th>
               <th>Keywords</th>
               <th>Priority</th>
@@ -1100,13 +1112,14 @@ const formatMessage = (message) => {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="faqs.length === 0">
-              <td colspan="8" class="empty-row"><i class="fa fa-question-circle"></i> No FAQs yet. Add one to train the chatbot!</td>
+            <tr v-if="displayedFaqs.length === 0">
+              <td :colspan="isResponseTab ? 9 : 8" class="empty-row"><i class="fa fa-question-circle"></i> {{ isResponseTab ? 'No common responses yet. Add a greeting or reply.' : 'No FAQs yet. Add one to train the chatbot!' }}</td>
             </tr>
-            <tr v-for="(faq, idx) in faqs" :key="faq.id" :class="{ 'row-selected': selectedFaqIds.includes(faq.id) }">
+            <tr v-for="(faq, idx) in displayedFaqs" :key="faq.id" :class="{ 'row-selected': selectedFaqIds.includes(faq.id) }">
               <td><input type="checkbox" :checked="selectedFaqIds.includes(faq.id)" @change="toggleFaqSelect(faq.id)" /></td>
               <td class="td-num">{{ idx + 1 }}</td>
               <td class="td-bold faq-q">{{ faq.question }}</td>
+              <td v-if="isResponseTab" class="response-preview">{{ faq.answer }}</td>
               <td><span class="cat-badge">{{ faq.category }}</span></td>
               <td class="td-muted faq-kw">{{ faq.keywords || '—' }}</td>
               <td class="td-center">{{ faq.priority }}</td>
@@ -1133,7 +1146,7 @@ const formatMessage = (message) => {
             <div class="modal-header">
               <div class="modal-title-area">
                 <i :class="['fa', faqModalMode==='create' ? 'fa-plus-circle' : 'fa-pencil']"></i>
-                {{ faqModalMode === 'create' ? 'Add New FAQ' : 'Edit FAQ' }}
+                {{ isResponseTab ? (faqModalMode === 'create' ? 'Add Animo Chat Response' : 'Edit Animo Chat Response') : (faqModalMode === 'create' ? 'Add New FAQ' : 'Edit FAQ') }}
               </div>
               <button class="modal-close" @click="showFaqModal=false"><i class="fa fa-times"></i></button>
             </div>
@@ -1141,8 +1154,8 @@ const formatMessage = (message) => {
               <div v-if="faqSaveError" class="form-error">{{ faqSaveError }}</div>
               <div class="faq-form">
                 <div class="ff-group ff-full">
-                  <label>Question / Trigger Phrase <span class="req">*</span></label>
-                  <textarea v-model="faqForm.question" class="ff-input" rows="3" placeholder="e.g. What are the tuition fees?"></textarea>
+                  <label>{{ isResponseTab ? 'Greeting / Common Phrase' : 'Question / Trigger Phrase' }} <span class="req">*</span></label>
+                  <textarea v-model="faqForm.question" class="ff-input" rows="3" :placeholder="isResponseTab ? 'e.g. Good afternoon' : 'e.g. What are the tuition fees?'"></textarea>
                 </div>
                 <div class="ff-group ff-full">
                   <label>Answer <span class="req">*</span></label>
@@ -1150,12 +1163,13 @@ const formatMessage = (message) => {
                 </div>
                 <div class="ff-group ff-full">
                   <label>Keywords</label>
-                  <input v-model="faqForm.keywords" class="ff-input" placeholder="tuition, fee, payment, cost (comma-separated)" />
-                  <span class="ff-hint">Used for fuzzy matching. The more specific, the better.</span>
+                  <input v-model="faqForm.keywords" class="ff-input" :placeholder="isResponseTab ? 'good pm, good afternoon, gud pm' : 'tuition, fee, payment, cost (comma-separated)'" />
+                  <span class="ff-hint">{{ isResponseTab ? 'Alternate whole phrases, separated by commas. Use [First Name] in the answer for a personal greeting.' : 'Used for fuzzy matching. The more specific, the better.' }}</span>
                 </div>
                 <div class="ff-group">
                   <label>Category</label>
                   <select v-model="faqForm.category" class="ff-input">
+                    <option>Animo Chat Response</option>
                     <option>General</option>
                     <option>Admissions</option>
                     <option>Enrollment</option>
@@ -1184,7 +1198,7 @@ const formatMessage = (message) => {
               <button class="btn-ghost" @click="showFaqModal=false">Cancel</button>
               <button class="btn-primary" :disabled="faqSaving" @click="saveFaq">
                 <span v-if="faqSaving"><i class="fa fa-spinner fa-spin"></i> Saving…</span>
-                <span v-else><i class="fa fa-save"></i> Save FAQ</span>
+                <span v-else><i class="fa fa-save"></i> {{ isResponseTab ? 'Save response' : 'Save FAQ' }}</span>
               </button>
             </div>
           </div>

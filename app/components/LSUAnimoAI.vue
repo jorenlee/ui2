@@ -686,10 +686,12 @@ const toggleMaximize = () => {
 
 // ─── WELCOME ──────────────────────────────────────────────────────────
 const pushBotWelcome = () => {
-  const n = visitorName.value ? `, ${visitorName.value.split(' ')[0]}` : ''
+  const firstName = visitorName.value.trim().split(/\s+/)[0]
+  const n = firstName ? `, ${firstName}` : ''
   messages.value.push({
     sender: 'bot',
-    text: `Hi${n}! I'm **LSU Animo AI**, La Salle University's virtual assistant.\n\nI can help you with:\n• Admissions & enrollment\n• Tuition fees & scholarships\n• Schedules & academic calendar\n• Campus services\n\nHow can I help you today?`,
+    text: `Hi${n}! Nice to meet you. I'm **LSU Animo Chat AI**, La Salle University's virtual assistant.\n\nWhat would you like to know about LSU today? You can ask about admissions, enrollment, tuition, scholarships, or campus services.\n\nType your question or choose a topic below. I'm here to help!`,
+    source: 'greeting',
     time: now(),
   })
 }
@@ -808,7 +810,8 @@ const sendQuick = (item) => {
 
 // ─── AI SOURCE LABEL ──────────────────────────────────────────────────
 const sourceLabel = (src) => {
-  if (!src || src === 'greeting' || src === 'thanks') return null
+  if (!src) return null
+  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'Animo Chat Response', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'google_adk_faq') return { icon: 'fa fa-clipboard-check', text: 'LSU FAQs', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'gemini')        return { icon: 'fa fa-wand-magic-sparkles',  text: 'Gemini AI',        cls: 'text-blue-600 border-blue-200 bg-blue-50' }
