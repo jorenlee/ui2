@@ -22,6 +22,20 @@ function chat(fetch) {
   return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
 }
 
+test('document request Markdown links render with the exact URL and safe link labels', () => {
+  const subject = chat(async () => ({}));
+  try {
+    const url = 'https://lsu.edu.ph/registrar/heu/appointment';
+    const html = subject.state.renderText(`Visit the [Registrar document request page](${url}).`);
+    assert.match(html, new RegExp(`href="${url}"`));
+    assert.equal((html.match(/<a /g) || []).length, 1);
+    assert.ok(html.includes('>Registrar document request page</a>.'));
+    assert.ok(!html.includes('appointment)'));
+    assert.ok(!subject.state.renderText('[unsafe](javascript:alert(1))').includes('<a '));
+    assert.ok(!subject.state.renderText(`[<img src=x onerror=alert(1)>](${url})`).includes('<img'));
+  } finally { subject.dispose(); }
+});
+
 test('public history retains the selected question quote without staff metadata and refreshes deleted quotes', async () => {
   let quote = { id: 1, sender: 'user', message: 'How about accounting?', staff_name: 'Private name', staff_avatar_url: 'https://example.com/private.jpg' };
   const subject = chat(async () => ({ messages: [{ id: 2, sender: 'human', message: 'Accounting hours.', reply_to: quote }] }));

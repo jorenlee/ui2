@@ -149,6 +149,193 @@ watch([selectedSessionIds, bulkMoveDestination], () => { bulkMoveError.value = '
 const detailSession = ref(null)
 const detailLoading = ref(false)
 const showDetail = ref(false)
+const detailDialog = ref(null)
+const detailMessages = ref(null)
+const followingLatest = ref(true)
+const detailRect = ref(null)
+const detailExpanded = ref(false)
+const detailInteraction = ref('')
+let detailRestoreRect = null
+let detailPointer = null
+const detailPanelStyle = computed(() => detailRect.value ? {
+  position: 'fixed', left: `${detailRect.value.left}px`, top: `${detailRect.value.top}px`,
+  width: `${detailRect.value.width}px`, height: `${detailRect.value.height}px`,
+} : {})
+const detailViewport = () => ({
+  width: window.visualViewport?.width || window.innerWidth,
+  height: window.visualViewport?.height || window.innerHeight,
+})
+const fitDetailRect = (rect) => {
+  const viewport = detailViewport()
+  const maxWidth = Math.max(1, viewport.width - 16), maxHeight = Math.max(1, viewport.height - 16)
+  const width = Math.min(maxWidth, Math.max(Math.min(320, maxWidth), rect.width))
+  const height = Math.min(maxHeight, Math.max(Math.min(480, maxHeight), rect.height))
+  return { width, height,
+    left: Math.max(8, Math.min(rect.left, viewport.width - width - 8)),
+    top: Math.max(8, Math.min(rect.top, viewport.height - height - 8)),
+  }
+}
+const currentDetailRect = () => detailRect.value || detailDialog.value?.getBoundingClientRect()
+const resizedDetailRect = (rect, dx, dy) => {
+  const viewport = detailViewport()
+  return fitDetailRect({ ...rect,
+    width: Math.min(viewport.width - rect.left - 8, rect.width + dx),
+    height: Math.min(viewport.height - rect.top - 8, rect.height + dy),
+  })
+}
+const finishDetailInteraction = () => {
+  if (!detailPointer) return
+  const pointer = detailPointer
+  detailPointer = null
+  detailInteraction.value = ''
+  window.removeEventListener('pointermove', onDetailPointerMove)
+  window.removeEventListener('pointerup', onDetailPointerUp)
+  window.removeEventListener('pointercancel', onDetailPointerUp)
+  try { pointer.target.releasePointerCapture?.(pointer.id) } catch {}
+  if (pointer.followLatest) scrollDetailToLatest({ behavior: 'auto' })
+}
+const onDetailPointerMove = (event) => {
+  const pointer = detailPointer
+  if (!pointer || event.pointerId !== pointer.id) return
+  event.preventDefault()
+  const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y
+  detailRect.value = pointer.mode === 'move'
+    ? fitDetailRect({ ...pointer.rect, left: pointer.rect.left + dx, top: pointer.rect.top + dy })
+    : resizedDetailRect(pointer.rect, dx, dy)
+  if (pointer.mode === 'resize' && pointer.followLatest) scrollDetailToLatest({ behavior: 'auto' })
+}
+const onDetailPointerUp = (event) => {
+  if (event.pointerId === detailPointer?.id) finishDetailInteraction()
+}
+const beginDetailInteraction = (event, mode) => {
+  if (detailExpanded.value || event.button !== 0 || event.isPrimary === false || typeof window === 'undefined') return
+  const rect = currentDetailRect()
+  if (!rect) return
+  event.preventDefault()
+  finishDetailInteraction()
+  detailRect.value = fitDetailRect(rect)
+  detailPointer = { mode, id: event.pointerId, x: event.clientX, y: event.clientY,
+    rect: { ...detailRect.value }, target: event.currentTarget, followLatest: followingLatest.value }
+  detailInteraction.value = mode
+  try { event.currentTarget.setPointerCapture?.(event.pointerId) } catch {}
+  window.addEventListener('pointermove', onDetailPointerMove, { passive: false })
+  window.addEventListener('pointerup', onDetailPointerUp)
+  window.addEventListener('pointercancel', onDetailPointerUp)
+}
+const startDetailMove = (event) => {
+  if (event.target.closest('button, a, input, textarea, select') && !event.target.closest('[data-detail-drag-handle]')) return
+  beginDetailInteraction(event, 'move')
+}
+const adjustDetailWithKeys = (event, mode) => {
+  if (detailExpanded.value || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+  const rect = currentDetailRect()
+  if (!rect) return
+  event.preventDefault()
+  const step = event.shiftKey ? 50 : 20
+  const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+  const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+  const follow = followingLatest.value
+  detailRect.value = mode === 'move' ? fitDetailRect({ ...rect, left: rect.left + dx, top: rect.top + dy }) : resizedDetailRect(rect, dx, dy)
+  if (follow) scrollDetailToLatest({ behavior: 'auto' })
+}
+const toggleDetailExpanded = async () => {
+  finishDetailInteraction()
+  const follow = followingLatest.value
+  if (!detailExpanded.value) {
+    detailRestoreRect = detailRect.value ? { ...detailRect.value } : null
+    const viewport = detailViewport()
+    detailRect.value = fitDetailRect({ left: 8, top: 8, width: viewport.width - 16, height: viewport.height - 16 })
+    detailExpanded.value = true
+  } else {
+    detailExpanded.value = false
+    detailRect.value = detailRestoreRect ? fitDetailRect(detailRestoreRect) : null
+    detailRestoreRect = null
+  }
+  if (follow) await scrollDetailToLatest({ behavior: 'auto' })
+}
+const onDetailViewportResize = () => {
+  if (!showDetail.value) return
+  finishDetailInteraction()
+  if (detailExpanded.value) {
+    const viewport = detailViewport()
+    detailRect.value = fitDetailRect({ left: 8, top: 8, width: viewport.width - 16, height: viewport.height - 16 })
+  } else if (detailRect.value) detailRect.value = fitDetailRect(detailRect.value)
+  if (followingLatest.value) scrollDetailToLatest({ behavior: 'auto' })
+}
+let restoreDetailPage = null
+const closeDetail = () => {
+  showDetail.value = false
+  detailRequestId++
+}
+const scrollDetailToLatest = async ({ behavior = 'smooth' } = {}) => {
+  await nextTick()
+  const container = detailMessages.value
+  if (!showDetail.value || detailLoading.value || !container) return
+  followingLatest.value = true
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (typeof container.scrollTo === 'function') {
+    container.scrollTo({ top: container.scrollHeight, behavior: reducedMotion ? 'auto' : behavior })
+  } else container.scrollTop = container.scrollHeight
+}
+const onDetailMessagesScroll = () => {
+  const container = detailMessages.value
+  if (container) followingLatest.value = container.scrollHeight - container.scrollTop - container.clientHeight < 80
+}
+const onDetailModalEntered = () => {
+  if (typeof document !== 'undefined' && detailDialog.value && !detailDialog.value.contains(document.activeElement)) {
+    detailDialog.value.focus({ preventScroll: true })
+  }
+  scrollDetailToLatest()
+}
+const handleDetailKeydown = (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeDetail()
+  } else if (event.key === 'Tab' && detailDialog.value && typeof document !== 'undefined') {
+    const controls = [...detailDialog.value.querySelectorAll('button:not([disabled]), a[href], textarea:not([disabled]), [tabindex="0"]')]
+      .filter(control => control.getClientRects().length)
+    const first = controls[0], last = controls.at(-1)
+    if (!first) {
+      event.preventDefault()
+      detailDialog.value.focus()
+    } else if (event.shiftKey && (document.activeElement === first || document.activeElement === detailDialog.value)) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === detailDialog.value)) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+}
+watch(showDetail, async (visible) => {
+  finishDetailInteraction()
+  if (visible) {
+    detailRect.value = null
+    detailExpanded.value = false
+    detailRestoreRect = null
+  }
+  if (typeof document === 'undefined') return
+  if (visible) {
+    const body = document.body, overflow = body.style.overflow, previousFocus = document.activeElement
+    body.style.overflow = 'hidden'
+    restoreDetailPage = () => {
+      body.style.overflow = overflow
+      if (previousFocus?.isConnected) previousFocus.focus?.({ preventScroll: true })
+    }
+    await nextTick()
+    if (showDetail.value) detailDialog.value?.focus({ preventScroll: true })
+  } else {
+    restoreDetailPage?.()
+    restoreDetailPage = null
+  }
+}, { flush: 'post' })
+watch(() => [showDetail.value, detailLoading.value, detailSession.value?.id,
+  detailSession.value?.messages?.at(-1)?.id, detailSession.value?.messages?.length], (current, previous) => {
+  if (!current[0] || current[1]) return
+  const opened = !previous?.[0] || previous?.[1] || current[2] !== previous?.[2]
+  const newMessages = current[3] !== previous?.[3] || current[4] !== previous?.[4]
+  if (opened || (newMessages && followingLatest.value)) scrollDetailToLatest()
+}, { flush: 'post' })
 let detailRequestId = 0
 let sessionsRequestId = 0
 let sessionMutationVersion = 0
@@ -464,6 +651,9 @@ const suggestionLoading = ref(false)
 const suggestionError = ref('')
 let suggestionController = null
 let suggestionRequestId = 0
+watch([suggestedReply, suggestionLoading, adminReplyTarget], () => {
+  if (followingLatest.value) scrollDetailToLatest()
+}, { flush: 'post' })
 
 // Bot acknowledgements do not count as a staff response to the visitor.
 const suggestionTarget = computed(() => {
@@ -552,6 +742,7 @@ const sendAdminReply = async () => {
       detailSession.value.resolved_at = null
       if (adminReplyText.value === draft) adminReplyText.value = ''
       if (adminReplyTarget.value?.id === replyTarget?.id) adminReplyTarget.value = null
+      await scrollDetailToLatest()
     }
     const listed = sessions.value.find(s => s.id === sessionId)
     if (listed) Object.assign(listed, {
@@ -725,6 +916,8 @@ const pollAdminData = async () => {
 
 // ─── MOUNT & CLEANUP ──────────────────────────────────────────────────
 onMounted(() => {
+  window.addEventListener('resize', onDetailViewportResize)
+  window.visualViewport?.addEventListener('resize', onDetailViewportResize)
   fetchStats()
   fetchSessions()
   fetchFaqs()
@@ -732,6 +925,13 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  finishDetailInteraction()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onDetailViewportResize)
+    window.visualViewport?.removeEventListener('resize', onDetailViewportResize)
+  }
+  restoreDetailPage?.()
+  restoreDetailPage = null
   suggestionRequestId++
   suggestionController?.abort()
   if (adminPollTimer) clearInterval(adminPollTimer)
@@ -782,11 +982,13 @@ const formatMessage = (message) => {
     .replace(/'/g, '&#39;')
 
   return escaped.replace(
-    /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g,
-    (_, code, bold, italic) => {
+    /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+)\)|(https?:\/\/[^\s<]+)/g,
+    (_, code, bold, italic, label, link, bareUrl) => {
       if (code !== undefined) return `<code>${code}</code>`
       if (bold !== undefined) return `<strong>${bold}</strong>`
-      return `<em>${italic}</em>`
+      if (italic !== undefined) return `<em>${italic}</em>`
+      const url = link || bareUrl
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="det-message-link">${label || url}</a>`
     },
   )
 }
@@ -914,7 +1116,7 @@ const formatMessage = (message) => {
       <!-- Table + Detail layout -->
       <div v-else class="sessions-layout">
         <!-- Session list -->
-        <div :class="['session-list-wrap', showDetail ? 'list-narrow' : '']">
+        <div class="session-list-wrap">
           <table class="ai-table">
             <thead>
               <tr>
@@ -972,20 +1174,29 @@ const formatMessage = (message) => {
           </div>
         </div>
 
-        <!-- Session Detail panel -->
-        <transition name="detail-slide">
-          <div v-if="showDetail" class="session-detail">
-            <div class="detail-header">
+        <!-- Centered conversation modal -->
+        <teleport to="body">
+        <transition name="conversation-modal" @after-enter="onDetailModalEntered">
+          <div v-if="showDetail" class="conversation-overlay" :class="{ 'dark-mode': darkMode }" @click.self="closeDetail" @keydown="handleDetailKeydown">
+          <section ref="detailDialog" class="session-detail" :class="{ 'detail-expanded': detailExpanded, 'detail-positioned': detailRect, 'detail-interacting': detailInteraction, 'detail-compact': detailRect?.width < 640 }" :style="detailPanelStyle" role="dialog" aria-modal="true" aria-labelledby="conversation-dialog-title" tabindex="-1">
+            <div class="detail-header" @pointerdown="startDetailMove">
               <div class="detail-visitor">
+                <button type="button" class="detail-move-grip" data-detail-drag-handle aria-label="Move conversation" title="Drag to move; use arrow keys when focused" :disabled="detailExpanded" @keydown="adjustDetailWithKeys($event, 'move')"><span aria-hidden="true">⠿</span></button>
                 <div class="detail-avatar"><i class="fa fa-user"></i></div>
                 <div class="detail-identity">
                   <div class="detail-eyebrow">SUPPORT CONVERSATION</div>
-                  <div class="detail-name">{{ detailSession?.visitor_name || 'Anonymous' }}</div>
+                  <div id="conversation-dialog-title" class="detail-name">{{ detailSession?.visitor_name || 'Anonymous' }}</div>
                   <a v-if="visitorReplyEmail" class="detail-email" :href="`mailto:${visitorReplyEmail}`">{{ visitorReplyEmail }}</a>
                   <span v-else class="detail-email">No valid email address</span>
                 </div>
               </div>
               <div class="detail-header-actions">
+                <button type="button" class="detail-resolve" :title="detailExpanded ? 'Restore conversation size' : 'Expand conversation'" :aria-label="detailExpanded ? 'Restore conversation size' : 'Expand conversation'" :aria-pressed="detailExpanded" @click="toggleDetailExpanded">
+                  <i :class="['fa', detailExpanded ? 'fa-compress' : 'fa-expand']" aria-hidden="true"></i> {{ detailExpanded ? 'Restore' : 'Expand' }}
+                </button>
+                <button type="button" class="detail-resolve" title="Scroll to latest message" :disabled="!detailSession?.messages?.length || detailLoading" @click="scrollDetailToLatest">
+                  <i class="fa fa-arrow-down" aria-hidden="true"></i> Latest
+                </button>
                 <button v-if="detailSession && !detailLoading" type="button" class="detail-resolve" :disabled="workflowSaving || replying" @click="setSessionArchived(!detailSession.is_archived)">
                   <i :class="['fa', archiveSaving ? 'fa-spinner fa-spin' : (detailSession.is_archived ? 'fa-undo' : 'fa-archive')]"></i>
                   {{ detailSession.is_archived ? 'Restore conversation' : 'Archive' }}
@@ -998,13 +1209,13 @@ const formatMessage = (message) => {
                   <i :class="['fa', resolutionSaving ? 'fa-spinner fa-spin' : (detailSession.is_resolved ? 'fa-undo' : 'fa-check')]"></i>
                   {{ detailSession.is_resolved ? 'Reopen chat' : 'Mark resolved' }}
                 </button>
-                <button class="detail-close" title="Close conversation" @click="showDetail=false"><i class="fa fa-times"></i></button>
+                <button type="button" class="detail-close" title="Close conversation" aria-label="Close conversation" @click="closeDetail"><i class="fa fa-times" aria-hidden="true"></i></button>
               </div>
             </div>
 
             <div v-if="detailLoading" class="ai-loading"><div class="spinner"></div></div>
 
-            <div v-else-if="detailSession" class="detail-messages">
+            <div v-else-if="detailSession" ref="detailMessages" class="detail-messages" role="log" aria-label="Conversation messages" tabindex="0" @scroll.passive="onDetailMessagesScroll">
               <div v-if="detailSession.is_archived" class="archived-banner">
                 <i class="fa fa-archive"></i> This conversation is archived. Restore it before replying.
               </div>
@@ -1053,6 +1264,7 @@ const formatMessage = (message) => {
                 <div class="det-time">{{ msg.created_at_formatted }}</div>
               </div>
             </div>
+            <div v-else class="ai-error" role="alert">Could not load this conversation. Close it and try again.</div>
 
             <!-- Live Human Staff Reply -->
             <div v-if="suggestionTarget" class="suggested-reply" :aria-busy="suggestionLoading" aria-live="polite">
@@ -1105,9 +1317,11 @@ const formatMessage = (message) => {
               </button>
               </div>
             </div>
-            <div class="detail-resize-hint">Drag the bottom-right corner to resize</div>
+            <button v-if="!detailExpanded" type="button" class="detail-resize-grip" aria-label="Resize conversation" title="Drag to resize; use arrow keys when focused" @pointerdown.stop="beginDetailInteraction($event, 'resize')" @keydown="adjustDetailWithKeys($event, 'resize')"></button>
+          </section>
           </div>
         </transition>
+        </teleport>
       </div>
     </div>
 
@@ -1375,7 +1589,6 @@ const formatMessage = (message) => {
 /* ─── SESSIONS LAYOUT ────────────────────────── */
 .sessions-layout { display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px; }
 .session-list-wrap { flex:1;min-width:0;overflow:hidden; }
-.list-narrow { flex:1 1 280px; }
 
 /* ─── TABLE ──────────────────────────────────── */
 .ai-table-wrap { overflow-x:auto;border-radius:14px;border:1.5px solid #e2e8f0;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.05); }
@@ -1433,9 +1646,22 @@ const formatMessage = (message) => {
 .page-cur { font-size:12px;font-weight:600;color:#64748b;padding:0 6px; }
 
 /* ─── SESSION DETAIL ─────────────────────────── */
-.session-detail { flex:0 0 auto;width:42%;min-width:min(360px,100%);max-width:100%;height:600px;min-height:480px;box-sizing:border-box;resize:both;background:#fff;border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;display:flex;flex-direction:column; }
+.conversation-overlay { position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:rgba(10,28,20,.58);backdrop-filter:blur(4px); }
+.session-detail { width:1100px;max-width:100%;height:min(860px,calc(100vh - 48px));height:min(860px,calc(100dvh - 48px));min-height:0;box-sizing:border-box;background:#fff;border:1.5px solid #e2e8f0;border-radius:18px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 90px rgba(0,0,0,.3);outline:none; }
+.session-detail { position:relative; }
+.detail-interacting { user-select:none; }
+.detail-move-grip { flex-shrink:0;display:flex;align-items:center;justify-content:center;width:24px;height:32px;padding:0;border:0;background:transparent;color:#617168;font-size:24px;cursor:grab;touch-action:none; }
+.detail-move-grip:disabled { cursor:default;opacity:.35; }
+.detail-resize-grip { position:absolute;right:1px;bottom:1px;width:24px;height:24px;padding:0;border:0;border-radius:0 0 14px 0;background:transparent;cursor:nwse-resize;touch-action:none; }
+.detail-resize-grip::after { content:'';position:absolute;right:5px;bottom:5px;width:10px;height:10px;border-right:2px solid #617168;border-bottom:2px solid #617168;border-radius:0 0 2px 0; }
+.detail-move-grip:focus-visible, .detail-resize-grip:focus-visible { outline:2px solid #16a34a;outline-offset:-2px; }
+.detail-expanded .detail-header { cursor:default; }
+.detail-interacting .detail-header, .detail-interacting .detail-move-grip { cursor:grabbing; }
+.dark-mode .detail-move-grip { color:#b7cabb; }
+.dark-mode .detail-resize-grip::after { border-color:#b7cabb; }
 .dark-mode .session-detail { background:#1e293b;border-color:#334155; }
-.detail-header { display:flex;flex-shrink:0;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:20px;background:#fff;color:#163d2b;border-top:4px solid #006b3f;border-bottom:1px solid #e3ebe6; }
+.detail-header { display:flex;flex-shrink:0;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:20px;background:#fff;color:#163d2b;border-top:4px solid #006b3f;border-bottom:1px solid #e3ebe6;cursor:grab;touch-action:none; }
+.detail-header a { cursor:pointer; }
 .detail-visitor { display:flex;align-items:center;gap:12px;min-width:0; }
 .detail-avatar { width:40px;height:40px;flex-shrink:0;border-radius:12px;background:#edf5ef;color:#006b3f;display:flex;align-items:center;justify-content:center; }
 .detail-identity { min-width:0; }
@@ -1461,7 +1687,7 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .dark-mode .archive-tab-note { color:#b7cabb; }
 .resolved-banner { display:flex;align-items:center;gap:6px;border-radius:8px;padding:8px 12px;background:#dcfce7;color:#166534;font-size:12px;flex-shrink:0; }
 .dark-mode .resolved-banner { background:#14532d;color:#bbf7d0; }
-.detail-messages { flex:1 1 0;min-height:80px;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px;background:#fafcfb; }
+.detail-messages { flex:1 1 0;min-height:80px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;padding:24px;display:flex;flex-direction:column;gap:14px;background:#fafcfb;scrollbar-gutter:stable; }
 .dark-mode .detail-messages { background:#14231d; }
 .esc-banner { background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:8px;font-size:12px;display:flex;gap:6px;align-items:center; }
 .det-msg { position:relative;align-self:flex-end;width:fit-content;max-width:88%;box-sizing:border-box;padding:14px 16px;border-radius:14px 14px 4px 14px;background:#fff;border:1px solid #e3ebe6;flex-shrink:0;min-width:0; }
@@ -1499,6 +1725,9 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .det-msg-body :deep(strong) { font-weight:700; }
 .det-msg-body :deep(em) { font-style:italic; }
 .det-msg-body :deep(code) { padding:1px 4px;border-radius:4px;background:#e2e8f0;font-family:monospace;font-size:.9em; }
+.det-msg-body :deep(.det-message-link) { color:#006b3f;text-decoration:underline;overflow-wrap:anywhere; }
+.dark-mode .det-msg-body :deep(.det-message-link) { color:#86efac; }
+.det-user .det-msg-body :deep(.det-message-link) { color:#fff; }
 .dark-mode .det-msg-body { color:#e2e8f0; }
 .dark-mode .det-msg-body :deep(code) { background:#334155; }
 .dark-mode .det-time, .dark-mode .det-msg-meta { color:#b7cabb; }
@@ -1512,10 +1741,13 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .src-gemini { color:#2563eb;background:#eff6ff;border-color:#bfdbfe; }
 .src-faq    { color:#16a34a;background:#f0fdf4;border-color:#bbf7d0; }
 .src-esc    { color:#dc2626;background:#fef2f2;border-color:#fecaca; }
-.detail-slide-enter-active, .detail-slide-leave-active { transition:opacity .25s,transform .25s; }
-.detail-slide-enter-from, .detail-slide-leave-to { opacity:0;transform:translateX(20px); }
+.conversation-modal-enter-active, .conversation-modal-leave-active { transition:opacity .2s ease; }
+.conversation-modal-enter-active .session-detail, .conversation-modal-leave-active .session-detail { transition:transform .2s ease; }
+.conversation-modal-enter-from, .conversation-modal-leave-to { opacity:0; }
+.conversation-modal-enter-from .session-detail, .conversation-modal-leave-to .session-detail { transform:translateY(12px) scale(.98); }
+.conversation-modal-enter-from .detail-positioned, .conversation-modal-leave-to .detail-positioned { transform:none; }
 
-.suggested-reply { display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:45%;padding:10px 14px;background:#f0fdf4;border-top:1px solid #bbf7d0; }
+.suggested-reply { display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:26%;padding:10px 14px;background:#f0fdf4;border-top:1px solid #bbf7d0; }
 .suggested-reply-header { display:flex;flex-shrink:0;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:#166534; }
 .suggestion-refresh { display:flex;align-items:center;gap:5px;background:transparent;border:0;color:inherit;font-size:11px;cursor:pointer;padding:4px; }
 .suggestion-refresh:disabled { opacity:.6;cursor:wait; }
@@ -1533,18 +1765,30 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .reply-delivery-note strong { font-weight:600; }
 .dark-mode .detail-composer { background:#1e293b;border-color:#334155; }
 .dark-mode .reply-delivery-note { color:#b7cabb; }
-.detail-reply-bar { display:flex;gap:8px;padding:12px 16px;background:#fff;align-items:center;flex-shrink:0; }
+.detail-reply-bar { display:flex;gap:8px;padding:12px 28px 16px 16px;background:#fff;align-items:center;flex-shrink:0; }
 .dark-mode .detail-reply-bar { background:#1e293b;border-color:#334155; }
 .detail-reply-input { flex:1;min-width:0;resize:vertical;max-height:140px;font-family:inherit;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:12.5px;outline:none;background:#f8fafc; }
 .detail-reply-input:focus { border-color:#16a34a;background:#fff; }
 .dark-mode .detail-reply-input { background:#0f172a;border-color:#334155;color:#e2e8f0; }
-.detail-resize-hint { flex-shrink:0;padding:3px 18px 5px 14px;color:#64748b;font-size:10px;text-align:right; }
-.dark-mode .detail-resize-hint { color:#94a3b8; }
-
-@media (max-width:900px) {
-  .sessions-layout { flex-direction:column;align-items:stretch; }
-  .list-narrow { flex:0 0 auto; }
-  .session-detail { width:100%;min-width:0;resize:vertical; }
+.detail-compact .detail-header { padding:12px;gap:10px; }
+.detail-compact .detail-visitor { gap:8px; }
+.detail-compact .detail-avatar { width:32px;height:32px; }
+.detail-compact .detail-header-actions { width:100%;gap:5px;justify-content:flex-start;margin-left:0; }
+.detail-compact .detail-resolve { padding:7px;font-size:10px; }
+.detail-compact .detail-messages { padding:16px; }
+.detail-compact .suggested-reply { max-height:22%; }
+@media (max-width:640px) {
+  .conversation-overlay { padding:8px; }
+  .session-detail { height:calc(100vh - 16px);height:calc(100dvh - 16px);border-radius:12px; }
+  .detail-header { padding:12px;gap:10px; }
+  .detail-header-actions { gap:5px; }
+  .detail-resolve { padding:7px;font-size:10px; }
+  .detail-messages { padding:16px; }
+  .suggested-reply { max-height:22%; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .conversation-modal-enter-active, .conversation-modal-leave-active,
+  .conversation-modal-enter-active .session-detail, .conversation-modal-leave-active .session-detail { transition:none; }
 }
 
 /* ─── FAQ TABLE ──────────────────────────────── */
@@ -1552,7 +1796,7 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .faq-kw { max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px; }
 
 /* ─── FAQ MODAL ──────────────────────────────── */
-.modal-overlay { position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px; }
+.modal-overlay { position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:100010;padding:20px; }
 .modal-box { width:100%;max-width:640px;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);display:flex;flex-direction:column;max-height:90vh;overflow:hidden; }
 .modal-light { background:#fff;color:#1e293b; }
 .modal-dark  { background:#1e293b;color:#e2e8f0; }
@@ -1592,7 +1836,7 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .dark-mode .confirm-footer { border-color: #334155; }
 
 /* ─── TOASTER ────────────────────────────────── */
-.ai-toaster-container { position: fixed; bottom: 24px; right: 24px; z-index: 10000; pointer-events: none; }
+.ai-toaster-container { position: fixed; bottom: 24px; right: 24px; z-index: 100020; pointer-events: none; }
 .ai-toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 14px; min-width: 280px; max-width: 400px; box-shadow: 0 10px 30px rgba(0,0,0,.15); border: 1.5px solid transparent; }
 .toast-light { background: #fff; color: #1e293b; }
 .toast-dark { background: #1e293b; color: #e2e8f0; }

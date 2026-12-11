@@ -855,17 +855,17 @@ const renderText = (text) => {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 
-  const formatted = escaped
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/`(.*?)`/g, '<code class="bg-emerald-50 text-emerald-800 text-xs px-1 rounded font-mono">$1</code>')
+  return escaped
+    .replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+)\)|(https?:\/\/[^\s<]+)/g,
+      (_, code, bold, italic, label, link, bareUrl) => {
+        if (code !== undefined) return `<code class="bg-emerald-50 text-emerald-800 text-xs px-1 rounded font-mono">${code}</code>`
+        if (bold !== undefined) return `<strong>${bold}</strong>`
+        if (italic !== undefined) return `<em>${italic}</em>`
+        const url = link || bareUrl
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="underline text-emerald-600 hover:text-emerald-800 break-all font-semibold">${label || url}</a>`
+      })
     .replace(/\n/g, '<br>')
     .replace(/•/g, '&bull;')
-
-  return formatted.replace(
-    /(https?:\/\/[^\s<]+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline text-emerald-600 hover:text-emerald-800 break-all font-semibold">$1</a>'
-  )
 }
 
 onUnmounted(() => {

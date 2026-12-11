@@ -20,6 +20,180 @@ const deferred = () => {
 const session = (id = 1, messages = [{ id: id * 10, sender: 'user', message: 'hii' }]) => ({ id, messages });
 const suggestion = (id = 10, reply = 'Hi! How can we help you today?') => ({ reply, for_user_message_id: id });
 
+test('staff messages and suggestions render a safe, clickable Registrar request link', () => {
+  const subject = panel(async () => session());
+  try {
+    const url = 'https://lsu.edu.ph/registrar/heu/appointment';
+    const html = subject.state.formatMessage(`Visit the [Registrar document request page](${url}).`);
+    assert.ok(html.includes(`href="${url}"`));
+    assert.equal((html.match(/<a /g) || []).length, 1);
+    assert.ok(html.includes('>Registrar document request page</a>.'));
+    assert.ok(!subject.state.formatMessage('[unsafe](javascript:alert(1))').includes('<a '));
+    assert.ok(!subject.state.formatMessage(`[<script>alert(1)</script>](${url})`).includes('<script>'));
+  } finally { subject.dispose(); }
+});
+
+function modalViewport() {
+  const previous = globalThis.window;
+  const listeners = new Map();
+  globalThis.window = {
+    innerWidth: 1440, innerHeight: 1000,
+    addEventListener: (name, handler) => listeners.set(name, handler),
+    removeEventListener: name => listeners.delete(name),
+  };
+  return { listeners, dispose() { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; } };
+}
+
+test('modal dragging stays inside the viewport and releases pointer listeners', async () => {
+  const viewport = modalViewport();
+  const subject = panel(async () => session());
+  let released = false;
+  try {
+    const s = subject.state;
+    s.detailDialog.value = { getBoundingClientRect: () => ({ left: 170, top: 70, width: 1100, height: 860 }) };
+    s.startDetailMove({ button: 0, pointerId: 7, clientX: 300, clientY: 100, preventDefault() {},
+      target: { closest: () => null }, currentTarget: { setPointerCapture() {}, releasePointerCapture() { released = true; } } });
+    s.onDetailPointerMove({ pointerId: 8, clientX: 5000, clientY: 5000, preventDefault() {} });
+    assert.equal(s.detailRect.value.left, 170);
+    s.onDetailPointerMove({ pointerId: 7, clientX: 5000, clientY: 5000, preventDefault() {} });
+    assert.equal(s.detailRect.value.left + s.detailRect.value.width, 1432);
+    assert.equal(s.detailRect.value.top + s.detailRect.value.height, 992);
+    s.onDetailPointerMove({ pointerId: 7, clientX: -5000, clientY: -5000, preventDefault() {} });
+    assert.equal(s.detailRect.value.left, 8);
+    assert.equal(s.detailRect.value.top, 8);
+    s.onDetailPointerUp({ pointerId: 7 });
+    assert.equal(s.detailInteraction.value, '');
+    assert.equal(viewport.listeners.size, 0);
+    assert.equal(released, true);
+  } finally { subject.dispose(); viewport.dispose(); }
+});
+
+test('modal resizing preserves its anchor and enforces usable minimum and viewport maximum sizes', async () => {
+  const viewport = modalViewport();
+  const subject = panel(async () => session());
+  try {
+    const s = subject.state;
+    s.detailDialog.value = { getBoundingClientRect: () => ({ left: 170, top: 70, width: 900, height: 700 }) };
+    s.beginDetailInteraction({ button: 0, pointerId: 1, clientX: 1000, clientY: 700, preventDefault() {}, currentTarget: {} }, 'resize');
+    s.onDetailPointerMove({ pointerId: 1, clientX: -5000, clientY: -5000, preventDefault() {} });
+    assert.deepEqual(s.detailRect.value, { left: 170, top: 70, width: 320, height: 480 });
+    s.onDetailPointerMove({ pointerId: 1, clientX: 5000, clientY: 5000, preventDefault() {} });
+    assert.deepEqual(s.detailRect.value, { left: 170, top: 70, width: 1262, height: 922 });
+    s.onDetailPointerUp({ pointerId: 1 });
+  } finally { subject.dispose(); viewport.dispose(); }
+});
+
+test('expanding and restoring retains custom bounds and defaults back to centered sizing', async () => {
+  const viewport = modalViewport();
+  const subject = panel(async () => session());
+  try {
+    const s = subject.state;
+    const original = { left: 80, top: 60, width: 700, height: 600 };
+    s.detailRect.value = { ...original };
+    await s.toggleDetailExpanded();
+    assert.equal(s.detailExpanded.value, true);
+    assert.deepEqual(s.detailRect.value, { left: 8, top: 8, width: 1424, height: 984 });
+    await s.toggleDetailExpanded();
+    assert.equal(s.detailExpanded.value, false);
+    assert.deepEqual(s.detailRect.value, original);
+    s.detailRect.value = null;
+    await s.toggleDetailExpanded();
+    await s.toggleDetailExpanded();
+    assert.equal(s.detailRect.value, null);
+  } finally { subject.dispose(); viewport.dispose(); }
+});
+
+test('keyboard adjustments and viewport shrinking keep the modal usable and header buttons do not start dragging', async () => {
+  const viewport = modalViewport();
+  const subject = panel(async () => session());
+  try {
+    const s = subject.state;
+    s.detailRect.value = { left: 80, top: 60, width: 700, height: 600 };
+    s.startDetailMove({ target: { closest: selector => selector.startsWith('button') ? {} : null } });
+    assert.equal(s.detailInteraction.value, '');
+    s.adjustDetailWithKeys({ key: 'ArrowRight', preventDefault() {} }, 'move');
+    assert.equal(s.detailRect.value.left, 100);
+    s.adjustDetailWithKeys({ key: 'ArrowDown', shiftKey: true, preventDefault() {} }, 'resize');
+    assert.equal(s.detailRect.value.height, 650);
+    s.showDetail.value = true;
+    window.innerWidth = 390;
+    window.innerHeight = 600;
+    s.onDetailViewportResize();
+    assert.deepEqual(s.detailRect.value, { left: 8, top: 8, width: 374, height: 584 });
+  } finally { subject.dispose(); viewport.dispose(); }
+});
+
+test('opening a conversation scrolls smoothly to its latest message and unchanged polls do not jump', async () => {
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion() : session());
+  const scrolls = [];
+  try {
+    const s = subject.state;
+    s.detailMessages.value = { scrollHeight: 1600, scrollTop: 0, clientHeight: 400, scrollTo: options => scrolls.push(options) };
+    await s.openDetail({ id: 1 });
+    await settle();
+    assert.ok(scrolls.length);
+    assert.deepEqual(scrolls.at(-1), { top: 1600, behavior: 'smooth' });
+    const count = scrolls.length;
+    await s.pollAdminData();
+    await settle();
+    assert.equal(scrolls.length, count);
+  } finally { subject.dispose(); }
+});
+
+test('incoming messages follow the bottom but preserve older reading position until Latest is selected', async () => {
+  let messages = session().messages;
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion(10) : session(1, messages));
+  const scrolls = [];
+  try {
+    const s = subject.state;
+    s.detailMessages.value = { scrollHeight: 1600, scrollTop: 1200, clientHeight: 400, scrollTo: options => scrolls.push(options) };
+    await s.openDetail({ id: 1 });
+    await settle();
+    s.onDetailMessagesScroll();
+    const count = scrolls.length;
+    messages = [...messages, { id: 11, sender: 'bot', message: 'New answer' }];
+    await s.pollAdminData();
+    await settle();
+    assert.ok(scrolls.length > count);
+    s.detailMessages.value.scrollTop = 10;
+    s.onDetailMessagesScroll();
+    assert.equal(s.followingLatest.value, false);
+    const readingCount = scrolls.length;
+    messages = [...messages, { id: 12, sender: 'bot', message: 'Another answer' }];
+    await s.pollAdminData();
+    await settle();
+    assert.equal(scrolls.length, readingCount);
+    await s.scrollDetailToLatest();
+    assert.equal(s.followingLatest.value, true);
+    assert.deepEqual(scrolls.at(-1), { top: 1600, behavior: 'smooth' });
+  } finally { subject.dispose(); }
+});
+
+test('modal closing restores page scrolling and focus and Escape closes the dialog', async () => {
+  const originalDocument = globalThis.document;
+  let focusRestored = false;
+  const body = { style: { overflow: 'auto' } };
+  globalThis.document = { body, activeElement: { isConnected: true, focus: () => { focusRestored = true; } } };
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion() : session());
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    assert.equal(body.style.overflow, 'hidden');
+    let prevented = false;
+    s.handleDetailKeydown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+    await settle();
+    assert.equal(s.showDetail.value, false);
+    assert.equal(prevented, true);
+    assert.equal(body.style.overflow, 'auto');
+    assert.equal(focusRestored, true);
+  } finally {
+    subject.dispose();
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
+});
+
 test('replying to an older visitor question selects its suggestion and sends its message ID', async () => {
   const messages = [{ id: 10, sender: 'user', message: 'Registrar hours?' }, { id: 20, sender: 'user', message: 'How about accounting?' }];
   const subject = panel(async (url, options) => {
