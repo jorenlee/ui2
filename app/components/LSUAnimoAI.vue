@@ -184,10 +184,11 @@ let pollTimer = null
 const quickReplies = [
   { icon: 'fa fa-coins', label: 'Tuition fees', prompt: 'How much are your tuition fee/s?' },
   { icon: 'fa fa-calculator', label: 'Tuition computation', prompt: 'How is my full-semester tuition computed?' },
-  { icon: 'fa fa-credit-card', label: 'Pay tuition', prompt: 'How do I pay fees? (Tuition, registration, admission etc.)' },
+  { icon: 'fa fa-credit-card', label: 'Pay tuition', prompt: 'How can continuing students pay online?' },
   { icon: 'fa fa-bullhorn', label: 'MCC office', prompt: 'What is MCC?' },
   { icon: 'fa fa-shield-halved', label: 'Bank details & privacy', prompt: 'How should I send sensitive information or bank account details?' },
   { icon: 'fa fa-clipboard-list', label: 'Enrollment steps', prompt: 'What are the enrollment steps?' },
+  { icon: 'fa fa-laptop', label: 'Online enrollment', prompt: 'Is there an online enrollment?' },
   { icon: 'fa fa-graduation-cap', label: 'Admission requirements', prompt: 'What are your admission requirements?' },
   { icon: 'fa fa-book-open', label: 'Subjects & programs', prompt: 'What college programs do you offer?' },
   { icon: 'fa fa-award', label: 'Scholarship programs', prompt: 'What scholarships do you offer?' },
