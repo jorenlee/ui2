@@ -20,6 +20,95 @@ const deferred = () => {
 const session = (id = 1, messages = [{ id: id * 10, sender: 'user', message: 'hii' }]) => ({ id, messages });
 const suggestion = (id = 10, reply = 'Hi! How can we help you today?') => ({ reply, for_user_message_id: id });
 
+test('replying to an older visitor question selects its suggestion and sends its message ID', async () => {
+  const messages = [{ id: 10, sender: 'user', message: 'Registrar hours?' }, { id: 20, sender: 'user', message: 'How about accounting?' }];
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/suggested-reply/')) return suggestion(options.body?.reply_to_id || 20, 'Selected question answer');
+    if (url.endsWith('/reply/')) return { id: 30, sender: 'human', message: options.body.message, reply_to: messages[0], reply_to_id: 10 };
+    return session(1, messages);
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    s.adminReplyText.value = 'My draft';
+    await s.selectReplyMessage(messages[0]);
+    await settle();
+    assert.equal(s.adminReplyTarget.value.id, 10);
+    assert.equal(s.adminReplyText.value, 'My draft');
+    assert.equal(s.suggestionTarget.value.messageId, 10);
+    assert.equal(subject.calls.filter(c => c.url.endsWith('/suggested-reply/')).at(-1).options.body.reply_to_id, 10);
+    assert.equal(subject.calls.filter(c => c.url.endsWith('/reply/')).length, 0);
+    await s.sendAdminReply();
+    assert.deepEqual(subject.calls.find(c => c.url.endsWith('/reply/')).options.body, { message: 'My draft', reply_to_id: 10 });
+    assert.equal(s.detailSession.value.messages.at(-1).reply_to.id, 10);
+    assert.equal(s.adminReplyTarget.value, null);
+    assert.equal(s.adminReplyText.value, '');
+  } finally { subject.dispose(); }
+});
+
+test('cancelling a specific reply retains the draft and returns to the latest question', async () => {
+  const messages = [{ id: 10, sender: 'user', message: 'First question' }, { id: 20, sender: 'user', message: 'Second question' }];
+  const subject = panel(async (url, options) => url.endsWith('/suggested-reply/')
+    ? suggestion(options.body?.reply_to_id || 20) : session(1, messages));
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await s.selectReplyMessage(messages[0]);
+    await settle();
+    s.adminReplyText.value = 'Keep my draft';
+    s.cancelMessageReply();
+    await settle();
+    assert.equal(s.adminReplyTarget.value, null);
+    assert.equal(s.adminReplyText.value, 'Keep my draft');
+    assert.equal(s.suggestionTarget.value.messageId, 20);
+    assert.equal(subject.calls.filter(c => c.url.endsWith('/suggested-reply/')).at(-1).options.body, undefined);
+  } finally { subject.dispose(); }
+});
+
+test('a slow suggestion for an older question cannot replace a newly selected question', async () => {
+  const pending = deferred();
+  const messages = [{ id: 10, sender: 'user', message: 'First question' }, { id: 20, sender: 'user', message: 'Second question' }];
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/suggested-reply/')) return options.body?.reply_to_id === 10 ? pending.promise : suggestion(20, 'Second answer');
+    return session(1, messages);
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    await s.selectReplyMessage(messages[0]);
+    await settle();
+    await s.selectReplyMessage(messages[1]);
+    await settle();
+    pending.resolve(suggestion(10, 'Stale first answer'));
+    await settle();
+    assert.equal(s.suggestedReply.value, 'Second answer');
+    assert.equal(s.adminReplyTarget.value.id, 20);
+    assert.equal(subject.calls.find(c => c.options?.body?.reply_to_id === 10).options.signal.aborted, true);
+  } finally { subject.dispose(); }
+});
+
+test('switching conversations clears a selected message and failed sends preserve it', async () => {
+  const subject = panel(async (url, options) => {
+    if (url.endsWith('/suggested-reply/')) return suggestion(options.body?.reply_to_id || (url.includes('/2/') ? 20 : 10));
+    if (url.endsWith('/reply/')) throw new Error('Unavailable');
+    return session(url.endsWith('/2/') ? 2 : 1);
+  });
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await s.selectReplyMessage(s.detailSession.value.messages[0]);
+    s.adminReplyText.value = 'Retry this reply';
+    await s.sendAdminReply();
+    assert.equal(s.adminReplyTarget.value.id, 10);
+    assert.equal(s.adminReplyText.value, 'Retry this reply');
+    await s.openDetail({ id: 2 });
+    assert.equal(s.adminReplyTarget.value, null);
+    assert.equal(s.adminReplyText.value, '');
+  } finally { subject.dispose(); }
+});
+
 test('moving and restoring a conversation updates lists and retains its resolved status', async () => {
   let server = { ...session(), is_resolved: true, workflow_status: 'resolved', is_irrelevant: false };
   const subject = panel(async (url, options) => {

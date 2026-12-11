@@ -224,12 +224,14 @@ const fetchHistory = async (silent = false) => {
             escalated: m.is_escalated,
             source: m.source || '',
             sources: officialSources(m.sources),
+            reply_to: m.reply_to ? { id: m.reply_to.id, sender: m.reply_to.sender, message: m.reply_to.message } : null,
           }))
 
           const current = messages.value.filter(m => !m.typing)
           const nonTypingCount = current.length
           const historyChanged = mapped.some((message, index) =>
-            message.id !== current[index]?.id || message.text !== current[index]?.text)
+            message.id !== current[index]?.id || message.text !== current[index]?.text ||
+            message.reply_to?.id !== current[index]?.reply_to?.id || message.reply_to?.message !== current[index]?.reply_to?.message)
           const containsStaffProfile = current.some(message => 'staff_name' in message || 'staff_avatar_url' in message)
           if (mapped.length !== nonTypingCount || messages.value.length === 0 || historyChanged || containsStaffProfile) {
             const hadTyping = messages.value.some(m => m.typing)
@@ -1285,6 +1287,10 @@ onUnmounted(() => {
                 </div>
 
                 <!-- Typing indicator -->
+                <div v-if="msg.reply_to && !msg.typing" class="mb-2 border-l-[3px] border-emerald-600 rounded bg-emerald-50 px-2.5 py-2 text-slate-600 text-xs">
+                  <div class="font-semibold text-emerald-800 mb-1">Replying to your message</div>
+                  <div class="line-clamp-2 whitespace-pre-wrap break-words">{{ msg.reply_to.message }}</div>
+                </div>
                 <div v-if="msg.typing" class="flex gap-1.5 items-center py-1 px-1">
                   <span class="w-2 h-2 bg-emerald-600/60 rounded-full animate-bounce" style="animation-delay:0ms"></span>
                   <span class="w-2 h-2 bg-emerald-600/60 rounded-full animate-bounce" style="animation-delay:150ms"></span>

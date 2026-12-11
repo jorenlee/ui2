@@ -222,6 +222,7 @@ const openDetail = async (session) => {
   if (detailSession.value?.id !== session.id) {
     detailSession.value = null
     adminReplyText.value = ''
+    adminReplyTarget.value = null
   }
   detailLoading.value = true
   showDetail.value = true
@@ -431,6 +432,7 @@ const toggleFaqActive = async (faq) => {
 
 // ─── ADMIN REPLY & REAL-TIME FETCH ──────────────────────────────────
 const adminReplyText = ref('')
+const adminReplyTarget = ref(null)
 const visitorReplyEmail = computed(() => {
   const email = String(detailSession.value?.visitor_email || '').trim()
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : ''
@@ -442,6 +444,21 @@ const archiveSaving = ref(false)
 const workflowSaving = computed(() => resolutionSaving.value || relevanceSaving.value || archiveSaving.value || bulkMovingSessions.value || bulkDeletingSessions.value)
 let adminPollTimer = null
 const replyInput = ref(null)
+const selectReplyMessage = async (msg) => {
+  const session = detailSession.value
+  if (msg.sender !== 'user' || !session || replying.value || workflowSaving.value ||
+      session.is_resolved || session.is_irrelevant || session.is_archived) return
+  adminReplyTarget.value = { id: msg.id, message: msg.message }
+  await nextTick()
+  replyInput.value?.focus()
+}
+const cancelMessageReply = () => {
+  if (!replying.value) adminReplyTarget.value = null
+}
+const scrollToReplyQuestion = (id) => {
+  document.getElementById(`admin-chat-message-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+watch(showDetail, (visible) => { if (!visible) adminReplyTarget.value = null })
 const suggestedReply = ref('')
 const suggestionLoading = ref(false)
 const suggestionError = ref('')
@@ -452,6 +469,7 @@ let suggestionRequestId = 0
 const suggestionTarget = computed(() => {
   if (!showDetail.value || detailLoading.value || !isSessionTab.value || detailSession.value?.is_resolved || detailSession.value?.is_irrelevant || detailSession.value?.is_archived) return null
   const session = detailSession.value
+  if (adminReplyTarget.value) return { sessionId: session.id, messageId: adminReplyTarget.value.id }
   const latest = [...(session?.messages || [])].reverse().find(msg => msg.sender === 'user' || msg.sender === 'human')
   return latest?.sender === 'user' ? { sessionId: session.id, messageId: latest.id } : null
 })
@@ -476,6 +494,7 @@ const fetchSuggestedReply = async () => {
   try {
     const result = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${target.sessionId}/suggested-reply/`, {
       method: 'POST', signal: controller.signal, timeout: 30000, retry: 0,
+      ...(adminReplyTarget.value ? { body: { reply_to_id: target.messageId } } : {}),
     })
     if (requestId !== suggestionRequestId || key !== suggestionKey.value) return
     if (result.for_user_message_id !== target.messageId || !result.reply?.trim()) {
@@ -516,12 +535,13 @@ const sendAdminReply = async () => {
   const text = draft.trim()
   if (!text || !detailSession.value || replying.value || workflowSaving.value || detailSession.value.is_resolved || detailSession.value.is_irrelevant || detailSession.value.is_archived) return
   const sessionId = detailSession.value.id
+  const replyTarget = adminReplyTarget.value
   sessionMutationVersion++
   replying.value = true
   try {
     const res = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${sessionId}/reply/`, {
       method: 'POST',
-      body: { message: text },
+      body: { message: text, ...(replyTarget ? { reply_to_id: replyTarget.id } : {}) },
       retry: 0,
     })
     if (detailSession.value?.id === sessionId) {
@@ -531,6 +551,7 @@ const sendAdminReply = async () => {
       detailSession.value.is_resolved = false
       detailSession.value.resolved_at = null
       if (adminReplyText.value === draft) adminReplyText.value = ''
+      if (adminReplyTarget.value?.id === replyTarget?.id) adminReplyTarget.value = null
     }
     const listed = sessions.value.find(s => s.id === sessionId)
     if (listed) Object.assign(listed, {
@@ -1001,8 +1022,14 @@ const formatMessage = (message) => {
               <div
                 v-for="msg in detailSession.messages"
                 :key="msg.id"
+                :id="`admin-chat-message-${msg.id}`"
                 :class="['det-msg', `det-${msg.sender}`]"
               >
+                <button v-if="msg.sender === 'user' && !detailSession.is_resolved && !detailSession.is_irrelevant && !detailSession.is_archived"
+                  type="button" class="det-reply-action" title="Reply to this question" aria-label="Reply to this question"
+                  :disabled="replying || workflowSaving" @click="selectReplyMessage(msg)">
+                  <i class="fa fa-reply" aria-hidden="true"></i>
+                </button>
                 <div class="det-msg-meta">
                   <template v-if="msg.sender === 'human'">
                     <img v-if="staffAvatarUrl(msg)" :src="staffAvatarUrl(msg)" :alt="`${staffDisplayName(msg)} profile photo`" class="det-staff-avatar" referrerpolicy="no-referrer" @error="onStaffAvatarError(msg)">
@@ -1015,6 +1042,10 @@ const formatMessage = (message) => {
                   </div>
                   <span class="det-msg-kind">{{ { user: 'Question', bot: 'AI response', human: 'Support reply' }[msg.sender] || 'Message' }}</span>
                 </div>
+                <button v-if="msg.reply_to" type="button" class="det-reply-quote" title="View original question" @click="scrollToReplyQuestion(msg.reply_to.id)">
+                  <strong>Reply to Visitor</strong>
+                  <span>{{ msg.reply_to.message }}</span>
+                </button>
                 <div class="det-msg-body" v-html="formatMessage(msg.message)"></div>
                 <div v-if="msg.faq_matched" class="det-faq-tag">
                   <i class="fa fa-tag"></i> FAQ matched
@@ -1043,6 +1074,10 @@ const formatMessage = (message) => {
               </template>
             </div>
             <div v-if="detailSession && !detailLoading && !detailSession.is_resolved && !detailSession.is_irrelevant && !detailSession.is_archived" class="detail-composer">
+              <div v-if="adminReplyTarget" class="reply-target-preview" aria-live="polite">
+                <div><strong><i class="fa fa-reply" aria-hidden="true"></i> Replying to Visitor</strong><p>{{ adminReplyTarget.message }}</p></div>
+                <button type="button" aria-label="Cancel reply to this question" title="Cancel reply" :disabled="replying" @click="cancelMessageReply"><i class="fa fa-times" aria-hidden="true"></i></button>
+              </div>
               <div class="reply-delivery-note" aria-live="polite">
                 <i :class="['fa', visitorReplyEmail ? 'fa-envelope' : 'fa-comment']" aria-hidden="true"></i>
                 <span v-if="visitorReplyEmail">Reply in chat and email <strong>{{ visitorReplyEmail }}</strong></span>
@@ -1429,9 +1464,19 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .detail-messages { flex:1 1 0;min-height:80px;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px;background:#fafcfb; }
 .dark-mode .detail-messages { background:#14231d; }
 .esc-banner { background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:8px;font-size:12px;display:flex;gap:6px;align-items:center; }
-.det-msg { align-self:flex-end;width:fit-content;max-width:88%;box-sizing:border-box;padding:14px 16px;border-radius:14px 14px 4px 14px;background:#fff;border:1px solid #e3ebe6;flex-shrink:0;min-width:0; }
+.det-msg { position:relative;align-self:flex-end;width:fit-content;max-width:88%;box-sizing:border-box;padding:14px 16px;border-radius:14px 14px 4px 14px;background:#fff;border:1px solid #e3ebe6;flex-shrink:0;min-width:0; }
+.det-reply-action { position:absolute;left:calc(100% + 7px);top:50%;transform:translateY(-50%);width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce4df;border-radius:50%;background:#f0f5f2;color:#52685c;cursor:pointer; }
+.det-reply-action:hover, .det-reply-action:focus-visible { background:#d9eddf;color:#06472e;outline:2px solid #86c19b;outline-offset:2px; }
+.det-reply-action:disabled { opacity:.4;cursor:default; }
+.det-reply-quote { display:block;text-align:left;width:100%;padding:9px 12px;margin-bottom:10px;border:0;border-left:3px solid #006b3f;border-radius:6px;background:#e1eee5;color:#365542;cursor:pointer; }
+.det-reply-quote strong, .reply-target-preview strong { display:block;font-size:11px;line-height:1.5; }
+.det-reply-quote span, .reply-target-preview p { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.6;margin:3px 0 0;white-space:pre-wrap; }
+.reply-target-preview { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:10px;border-left:3px solid #006b3f;border-radius:6px;background:#edf6f0;color:#365542; }
+.reply-target-preview > div { min-width:0; }
+.reply-target-preview button { flex-shrink:0;padding:4px 7px;border:0;background:transparent;color:inherit;cursor:pointer; }
+.dark-mode .det-reply-action, .dark-mode .det-reply-quote, .dark-mode .reply-target-preview { background:#234431;color:#d1e7d9;border-color:#426b50; }
 .dark-mode .det-msg { background:#0f172a;border-color:#334155; }
-.det-user { align-self:flex-start;border-radius:14px 14px 14px 4px;background:#006b3f;border-color:#006b3f; }
+.det-user { align-self:flex-start;max-width:calc(100% - 42px);border-radius:14px 14px 14px 4px;background:#006b3f;border-color:#006b3f; }
 .det-bot { background:#f1f4f2;border-color:#dce4df; }
 .det-human { background:#f0f7f2;border-color:#bad3c2;border-right:3px solid #006b3f; }
 .dark-mode .det-user { background:#075336;border-color:#287852; }

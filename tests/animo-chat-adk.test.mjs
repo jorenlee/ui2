@@ -22,6 +22,21 @@ function chat(fetch) {
   return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
 }
 
+test('public history retains the selected question quote without staff metadata and refreshes deleted quotes', async () => {
+  let quote = { id: 1, sender: 'user', message: 'How about accounting?', staff_name: 'Private name', staff_avatar_url: 'https://example.com/private.jpg' };
+  const subject = chat(async () => ({ messages: [{ id: 2, sender: 'human', message: 'Accounting hours.', reply_to: quote }] }));
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'quoted-question';
+    await s.fetchHistory();
+    assert.deepEqual(s.messages.value[0].reply_to, { id: 1, sender: 'user', message: 'How about accounting?' });
+    assert.equal(s.messages.value[0].reply_to.staff_name, undefined);
+    quote = null;
+    await s.fetchHistory();
+    assert.equal(s.messages.value[0].reply_to, null);
+  } finally { subject.dispose(); }
+});
+
 test('ADK chat component template and styles compile', () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'animo-chat-adk' }).errors, []);
