@@ -255,7 +255,7 @@ watch(dynamicCSS, (newCSS) => {
         <label
           v-for="j in slides"
           :key="j.radioId"
-          class="item bg-white"
+          class="item bg-transparent"
           :for="j.radioId"
         >
           <a :href="`/news-updates/${j.id}`">
