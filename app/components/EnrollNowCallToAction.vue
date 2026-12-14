@@ -1,5 +1,6 @@
 <template>
-  <div class="relative isolate overflow-hidden bg-[#052c14]">
+  <div class="relative isolate overflow-hidden bg-[#f0ffed]">
+   
     <div
       aria-hidden="true"
       class="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-10
