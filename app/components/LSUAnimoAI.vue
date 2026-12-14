@@ -823,6 +823,8 @@ const sendQuick = (item) => {
 const sourceLabel = (src) => {
   if (!src) return null
   if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'Animo Chat Response', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (src === 'conversation_fallback') return { icon: 'fa fa-book-open', text: 'Reference answer', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (src === 'communication_policy') return { icon: 'fa fa-comments', text: 'Lasallian Reminder', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'google_adk_faq') return { icon: 'fa fa-clipboard-check', text: 'LSU FAQs', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'gemini')        return { icon: 'fa fa-wand-magic-sparkles',  text: 'Gemini AI',        cls: 'text-blue-600 border-blue-200 bg-blue-50' }

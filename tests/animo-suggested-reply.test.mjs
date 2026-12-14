@@ -753,6 +753,28 @@ function panel(fetch, { listSessions = () => [] } = {}) {
   return { state, calls, dispose() { scope.stop(); cleanup.forEach(fn => fn()); } };
 }
 
+test('conversational directory entries appear in Animo Chat Response and retain their subject category', () => {
+  const subject = panel(async () => []);
+  try {
+    const s = subject.state;
+    s.faqs.value = [
+      { id: 1, category: 'University Administrators', response_mode: 'conversational' },
+      { id: 2, category: 'Animo Chat Response', response_mode: 'faq' },
+      { id: 3, category: 'Admissions', response_mode: 'faq' },
+      { id: 4, category: 'Profanity', response_mode: 'communication_policy' },
+    ];
+    assert.deepEqual(s.responseFaqs.value.map(item => item.id), [1, 2, 4]);
+    assert.deepEqual(s.communicationCategories.value, ['Profanity']);
+    assert.deepEqual(s.universityFaqs.value.map(item => item.id), [3]);
+    s.activeTab.value = 'responses';
+    s.openCreateFaq();
+    assert.equal(s.faqForm.value.response_mode, 'conversational');
+    s.openEditFaq(s.faqs.value[0]);
+    assert.equal(s.faqForm.value.category, 'University Administrators');
+    assert.equal(s.faqForm.value.response_mode, 'conversational');
+  } finally { subject.dispose(); }
+});
+
 test('support panel script, template, and styles compile', () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(compileTemplate({ source: descriptor.template.content, filename: filename.pathname, id: 'animo-admin-test' }).errors, []);

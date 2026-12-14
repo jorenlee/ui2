@@ -481,8 +481,10 @@ const toggleAllSessions = () => {
 const faqs = ref([])
 const responseCategory = 'Animo Chat Response'
 const isResponseTab = computed(() => activeTab.value === 'responses')
-const responseFaqs = computed(() => faqs.value.filter(faq => faq.category === responseCategory))
-const universityFaqs = computed(() => faqs.value.filter(faq => faq.category !== responseCategory))
+const isConversationalEntry = faq => ['conversational', 'communication_policy'].includes(faq.response_mode) || faq.category === responseCategory
+const communicationCategories = computed(() => [...new Set(faqs.value.filter(faq => faq.response_mode === 'communication_policy').map(faq => faq.category))].sort())
+const responseFaqs = computed(() => faqs.value.filter(isConversationalEntry))
+const universityFaqs = computed(() => faqs.value.filter(faq => !isConversationalEntry(faq)))
 const displayedFaqs = computed(() => isResponseTab.value ? responseFaqs.value : universityFaqs.value)
 const faqsLoading = ref(false)
 const faqsError = ref('')
@@ -496,7 +498,8 @@ const selectedFaqIds = ref([])
 const bulkDeletingFaqs = ref(false)
 
 const defaultFaqForm = () => ({
-  question: '', answer: '', keywords: '', category: isResponseTab.value ? responseCategory : 'General', is_active: true, priority: 0,
+  question: '', answer: '', keywords: '', category: isResponseTab.value ? responseCategory : 'General',
+  response_mode: isResponseTab.value ? 'conversational' : 'faq', is_active: true, priority: 0,
 })
 const faqForm = ref(defaultFaqForm())
 
@@ -1259,7 +1262,10 @@ const formatMessage = (message) => {
                 </button>
                 <div class="det-msg-body" v-html="formatMessage(msg.message)"></div>
                 <div v-if="msg.faq_matched" class="det-faq-tag">
-                  <i class="fa fa-tag"></i> FAQ matched
+                  <i class="fa fa-tag"></i> {{ ['conversation', 'conversation_fallback', 'communication_policy'].includes(msg.source) ? 'Reference information used' : 'FAQ matched' }}
+                </div>
+                <div v-if="msg.sender === 'bot' && msg.communication_level" class="det-faq-tag">
+                  {{ { 1: 'Gentle reminder', 2: 'Firm reminder', 3: 'Final courtesy reminder', 4: 'Safety guidance' }[msg.communication_level] }}
                 </div>
                 <div class="det-time">{{ msg.created_at_formatted }}</div>
               </div>
@@ -1403,22 +1409,35 @@ const formatMessage = (message) => {
               <div v-if="faqSaveError" class="form-error">{{ faqSaveError }}</div>
               <div class="faq-form">
                 <div class="ff-group ff-full">
-                  <label>{{ isResponseTab ? 'Greeting / Common Phrase' : 'Question / Trigger Phrase' }} <span class="req">*</span></label>
-                  <textarea v-model="faqForm.question" class="ff-input" rows="3" :placeholder="isResponseTab ? 'e.g. Good afternoon' : 'e.g. What are the tuition fees?'"></textarea>
+                  <label>Question / Trigger Phrase <span class="req">*</span></label>
+                  <textarea v-model="faqForm.question" class="ff-input" rows="3" placeholder="e.g. Who is the university president?"></textarea>
                 </div>
                 <div class="ff-group ff-full">
-                  <label>Answer <span class="req">*</span></label>
-                  <textarea v-model="faqForm.answer" class="ff-input" rows="5" placeholder="The bot's response…"></textarea>
+                  <label>{{ faqForm.response_mode !== 'faq' ? 'Reference information' : 'Answer' }} <span class="req">*</span></label>
+                  <textarea v-model="faqForm.answer" class="ff-input" rows="5" :placeholder="faqForm.response_mode !== 'faq' ? 'Reference information or response guidance the assistant can use…' : 'The bot\'s response…'"></textarea>
+                  <span v-if="faqForm.response_mode === 'conversational'" class="ff-hint">The assistant writes each reply using this information and the visitor's question.</span>
+                  <span v-if="faqForm.response_mode === 'communication_policy'" class="ff-hint">Guides respectful replies after the assistant considers the message's meaning and context.</span>
+                </div>
+                <div class="ff-group ff-full">
+                  <label>Reply style</label>
+                  <select v-model="faqForm.response_mode" class="ff-input">
+                    <option value="conversational">Conversational — write a reply for each question</option>
+                    <option value="faq">Use the saved answer</option>
+                    <option value="communication_policy">Professional communication guidance</option>
+                  </select>
                 </div>
                 <div class="ff-group ff-full">
                   <label>Keywords</label>
-                  <input v-model="faqForm.keywords" class="ff-input" :placeholder="isResponseTab ? 'good pm, good afternoon, gud pm' : 'tuition, fee, payment, cost (comma-separated)'" />
-                  <span class="ff-hint">{{ isResponseTab ? 'Alternate whole phrases, separated by commas. Use [First Name] in the answer for a personal greeting.' : 'Used for fuzzy matching. The more specific, the better.' }}</span>
+                  <input v-model="faqForm.keywords" class="ff-input" placeholder="president, university president, president of LSU (comma-separated)" />
+                  <span class="ff-hint">Related names, titles and phrases, separated by commas.</span>
                 </div>
                 <div class="ff-group">
                   <label>Category</label>
                   <select v-model="faqForm.category" class="ff-input">
                     <option>Animo Chat Response</option>
+                    <option>University Administrators</option>
+                    <option>IT Services</option>
+                    <option v-for="category in communicationCategories" :key="category">{{ category }}</option>
                     <option>General</option>
                     <option>Admissions</option>
                     <option>Enrollment</option>
