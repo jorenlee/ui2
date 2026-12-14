@@ -3,7 +3,7 @@
     <div
       aria-hidden="true"
       class="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-10
-        bg-[url('https://bukas-website-v3-prd.s3.ap-southeast-1.amazonaws.com/website_v3/images/Bukas_x_LSU_Article_Image.original.jpg')]"
+        bg-[url('https://lsu-media-styles.sgp1.digitaloceanspaces.com/Bukas_x_LSU_Article_Image.original.jpg')]"
     ></div>
     <div
       aria-hidden="true"
