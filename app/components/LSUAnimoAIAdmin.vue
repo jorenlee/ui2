@@ -133,6 +133,118 @@ const sessionSortValue = (session, column) => {
 }
 
 const selectedSessionIds = ref([])
+const exportingSessions = ref(false)
+let exportFrame = null
+let exportCleanupTimer = null
+let exportRequestId = 0
+
+const clearSessionExport = () => {
+  if (exportCleanupTimer) clearTimeout(exportCleanupTimer)
+  exportCleanupTimer = null
+  exportFrame?.remove()
+  exportFrame = null
+}
+
+const exportEscape = (value) => String(value ?? '').replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[character]))
+
+const buildSessionExportHtml = (rows) => {
+  let queryCount = 0
+  const sections = rows.map((session, index) => {
+    const queries = session.messages.filter(message => message.sender === 'user')
+    const start = queryCount + 1
+    queryCount += queries.length
+    const items = queries.map(message => `<li><div class="query">${exportEscape(message.message)}</div>
+      <div class="timestamp">${exportEscape(message.created_at_formatted || '')}</div></li>`).join('')
+    return `<section><h2>${index + 1}. ${exportEscape(session.visitor_name || 'Anonymous')}</h2>
+      <p class="meta">Session: ${exportEscape(session.session_id)}<br>
+      Started: ${exportEscape(session.started_at_formatted || '')} &middot; ${queries.length} queries</p>
+      ${queries.length ? `<ol start="${start}">${items}</ol>` : '<p>No visitor questions or queries in this conversation.</p>'}</section>`
+  }).join('')
+  const generated = new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' })
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <title>LSU-Animo-AI-Questions-${new Date().toISOString().slice(0, 10)}</title>
+    <style>
+      @page { size: A4; margin: 18mm; }
+      body { font: 11pt/1.6 Arial, sans-serif; color: #17251c; }
+      h1 { font-size: 20pt; margin: 0; color: #166534; }
+      h2 { font-size: 13pt; margin: 0 0 4pt; break-after: avoid; }
+      header { border-bottom: 2pt solid #166534; padding-bottom: 12pt; margin-bottom: 18pt; }
+      header p { margin: 4pt 0; }
+      section { margin-bottom: 20pt; }
+      .meta, .timestamp { color: #52685c; font-size: 9pt; }
+      .meta { margin: 0 0 10pt; break-after: avoid; overflow-wrap: anywhere; }
+      ol { margin: 0; padding-left: 24pt; }
+      li { padding-left: 4pt; margin-bottom: 12pt; }
+      .query { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style></head><body><header><h1>LSU Animo AI</h1>
+    <p>Questions and queries</p><p>${rows.length} conversations &middot; ${queryCount} queries</p>
+    <p class="meta">Exported: ${exportEscape(generated)} (Asia/Manila)</p></header>${sections}</body></html>`
+}
+
+const exportSelectedSessions = async () => {
+  if (!selectedSessionIds.value.length || exportingSessions.value || workflowSaving.value) return
+  const ids = [...selectedSessionIds.value]
+  // Retain the table's order and fetch complete histories, never truncated list previews.
+  const selectedIds = new Set(ids)
+  const orderedIds = filteredSessions.value.filter(session => selectedIds.has(session.id)).map(session => session.id)
+  if (orderedIds.length !== ids.length) {
+    showToast('Refresh the list and select the conversations to export.', 'error')
+    return
+  }
+  exportingSessions.value = true
+  const requestId = ++exportRequestId
+  try {
+    const rows = []
+    // Limit simultaneous requests when many conversations are selected.
+    for (let offset = 0; offset < orderedIds.length; offset += 5) {
+      const batch = orderedIds.slice(offset, offset + 5)
+      const details = await Promise.all(batch.map(async id => {
+        const detail = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/sessions/${id}/`)
+        if (detail?.id !== id || !Array.isArray(detail.messages)) throw new Error('Incomplete conversation')
+        return detail
+      }))
+      rows.push(...details)
+    }
+    if (requestId !== exportRequestId) return
+    if (!rows.some(session => session.messages.some(message => message.sender === 'user'))) {
+      showToast('The selected conversations have no visitor questions or queries to export.', 'warning')
+      return
+    }
+    clearSessionExport()
+    const frame = document.createElement('iframe')
+    frame.title = 'Selected conversation questions PDF'
+    frame.setAttribute('aria-hidden', 'true')
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0;'
+    frame.onload = () => {
+      // Ignore a late load if a newer export replaced this frame.
+      if (exportFrame !== frame) return
+      frame.onload = null
+      try {
+        frame.contentWindow.addEventListener('afterprint', () => {
+          if (exportFrame === frame) clearSessionExport()
+        }, { once: true })
+        frame.contentWindow.focus()
+        frame.contentWindow.print()
+      } catch {
+        clearSessionExport()
+        showToast('Could not open the PDF dialog. Please try again.', 'error')
+      }
+    }
+    frame.srcdoc = buildSessionExportHtml(rows)
+    exportFrame = frame
+    document.body.appendChild(frame)
+    // Fallback cleanup for browsers that do not fire afterprint.
+    exportCleanupTimer = setTimeout(clearSessionExport, 300000)
+    showToast('Choose Save as PDF in the print dialog to save the selected questions.', 'info')
+  } catch {
+    showToast('Could not export all selected conversations. Refresh the list and try again.', 'error')
+  } finally {
+    exportingSessions.value = false
+  }
+}
+
 const bulkDeletingSessions = ref(false)
 const bulkMovingSessions = ref(false)
 const bulkMoveDestination = ref('')
@@ -928,6 +1040,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  exportRequestId++
+  clearSessionExport()
   finishDetailInteraction()
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onDetailViewportResize)
@@ -1012,6 +1126,14 @@ const formatMessage = (message) => {
         </div>
       </div>
       <div class="ai-header-actions">
+        <button v-if="isSessionTab" type="button" class="btn-primary"
+          :disabled="!selectedSessionIds.length || exportingSessions || workflowSaving"
+          :aria-busy="exportingSessions"
+          :title="selectedSessionIds.length ? 'Export selected visitor questions and queries using Save as PDF' : 'Select conversation rows to export their questions and queries'"
+          @click="exportSelectedSessions">
+          <i :class="['fa', exportingSessions ? 'fa-spinner fa-spin' : 'fa-file-pdf-o']" aria-hidden="true"></i>
+          {{ exportingSessions ? 'Preparing...' : 'Export PDF' }}<span v-if="selectedSessionIds.length"> ({{ selectedSessionIds.length }})</span>
+        </button>
         <button class="btn-refresh" @click="fetchStats(); fetchSessions(); fetchFaqs()">
           <i class="fa fa-refresh"></i> Refresh
         </button>

@@ -194,6 +194,8 @@ const quickReplies = [
   { icon: 'fa fa-award', label: 'Scholarship programs', prompt: 'What scholarships do you offer?' },
   { icon: 'fa fa-phone', label: 'Contact information', prompt: 'How do I contact your offices?' },
   { icon: 'fa fa-calendar-days', label: 'Academic calendar', prompt: 'What is your schedule for events?' },
+  { icon: 'fa fa-file-lines', label: 'Memorandum', prompt: 'Where can I find the memorandum here' },
+  { icon: 'fa fa-bullhorn', label: 'Activity announcements', prompt: 'Was there an announcement about prescribed clothing colors this week?' },
   { icon: 'fa fa-building-columns', label: 'Campus services', prompt: 'How to get my school documents? (TOR/Diploma/Form 137 etc.)' },
   { icon: 'fa fa-file-lines', label: 'TOR & document requests', prompt: 'How do I request a Transcript of Records or TOR ?' },
   { icon: 'fa fa-hands-helping', label: 'Being Lasallian', prompt: 'How to be a Lasallian?' },

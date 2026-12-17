@@ -753,6 +753,140 @@ function panel(fetch, { listSessions = () => [] } = {}) {
   return { state, calls, dispose() { scope.stop(); cleanup.forEach(fn => fn()); } };
 }
 
+function pdfDocument() {
+  const previous = globalThis.document;
+  const frames = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'iframe');
+      const events = {};
+      return {
+        style: {}, attributes: {}, events, removed: false, printed: 0,
+        setAttribute(key, value) { this.attributes[key] = value; },
+        remove() { this.removed = true; },
+        contentWindow: {
+          addEventListener(event, callback) { events[event] = callback; },
+          focus() {}, print() { frames.at(-1).printed++; },
+        },
+      };
+    },
+    body: { appendChild(frame) { frames.push(frame); } },
+  };
+  return { frames, dispose() {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  } };
+}
+
+test('PDF list contains full visitor queries, numbering, Unicode and escaped content', () => {
+  const subject = panel(async () => ({}));
+  try {
+    const longQuery = 'Where can I find my memorandum? '.repeat(150);
+    const html = subject.state.buildSessionExportHtml([
+      { session_id: 'one', visitor_name: '<img src=x onerror=alert(1)>', messages: [
+        { sender: 'user', message: 'Maayong adlaw, señor 👋\n<svg onload=alert(1)> & "hello"' },
+        { sender: 'bot', message: 'Private automated answer' },
+        { sender: 'human', message: 'Private staff response' },
+        { sender: 'user', message: longQuery },
+      ] },
+      { session_id: 'two', messages: [{ sender: 'user', message: 'How much is tuition?' }] },
+      { session_id: 'empty', messages: [] },
+    ]);
+    assert.ok(html.includes(longQuery));
+    assert.ok(html.includes('Maayong adlaw, señor 👋'));
+    assert.ok(html.includes('&lt;svg onload=alert(1)&gt; &amp; &quot;hello&quot;'));
+    assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(!html.includes('<img'));
+    assert.ok(!html.includes('<svg'));
+    assert.ok(!html.includes('Private automated answer'));
+    assert.ok(!html.includes('Private staff response'));
+    assert.ok(html.includes('<ol start="1">'));
+    assert.ok(html.includes('<ol start="3">'));
+    assert.ok(html.includes('3 conversations &middot; 3 queries'));
+    assert.ok(html.includes('No visitor questions or queries'));
+  } finally { subject.dispose(); }
+});
+
+test('PDF export fetches only checked full histories in table order and cleans up after printing', async () => {
+  const browser = pdfDocument();
+  const subject = panel(async url => ({
+    id: Number(url.split('/').at(-2)), session_id: url,
+    messages: [{ sender: 'user', message: `Complete query from ${url}` }],
+  }), { listSessions: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1, 3];
+    await s.exportSelectedSessions();
+    const requests = subject.calls.filter(call => /\/sessions\/\d+\/$/.test(call.url));
+    assert.deepEqual(requests.map(call => Number(call.url.split('/').at(-2))), [3, 1]);
+    assert.equal(browser.frames.length, 1);
+    const frame = browser.frames[0];
+    assert.ok(frame.srcdoc.includes('Complete query from https://example.com/prefix/api/lsuanimoaichat/admin/sessions/3/'));
+    assert.ok(!frame.srcdoc.includes('/sessions/2/'));
+    assert.deepEqual(s.selectedSessionIds.value, [1, 3]);
+    assert.equal(s.exportingSessions.value, false);
+    frame.onload();
+    assert.equal(frame.printed, 1);
+    frame.events.afterprint();
+    assert.equal(frame.removed, true);
+    assert.match(s.toast.value.message, /Save as PDF/);
+  } finally { subject.dispose(); browser.dispose(); }
+});
+
+test('PDF export never opens a partial report when a selected history fails', async () => {
+  const browser = pdfDocument();
+  const subject = panel(async url => {
+    if (url.includes('/sessions/1/')) throw new Error('Not found');
+    return { id: 2, messages: [{ sender: 'user', message: 'Second query' }] };
+  }, { listSessions: () => [{ id: 1 }, { id: 2 }] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1, 2];
+    await s.exportSelectedSessions();
+    assert.equal(browser.frames.length, 0);
+    assert.equal(s.exportingSessions.value, false);
+    assert.match(s.toast.value.message, /Could not export all selected conversations/);
+    assert.deepEqual(s.selectedSessionIds.value, [1, 2]);
+  } finally { subject.dispose(); browser.dispose(); }
+});
+
+test('PDF export requires a selection and reports conversations with no visitor queries', async () => {
+  const browser = pdfDocument();
+  const subject = panel(async () => ({ id: 1, messages: [{ sender: 'bot', message: 'Welcome' }] }),
+    { listSessions: () => [{ id: 1 }] });
+  try {
+    const s = subject.state;
+    await s.exportSelectedSessions();
+    assert.equal(subject.calls.length, 0);
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1];
+    await s.exportSelectedSessions();
+    assert.equal(browser.frames.length, 0);
+    assert.match(s.toast.value.message, /no visitor questions or queries/);
+  } finally { subject.dispose(); browser.dispose(); }
+});
+
+test('PDF export blocks duplicate requests and stops if the admin panel unmounts', async () => {
+  const browser = pdfDocument();
+  const pending = deferred();
+  const subject = panel(() => pending.promise, { listSessions: () => [{ id: 1 }] });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    s.selectedSessionIds.value = [1];
+    const exporting = s.exportSelectedSessions();
+    assert.equal(s.exportingSessions.value, true);
+    await s.exportSelectedSessions();
+    assert.equal(subject.calls.filter(call => call.url.endsWith('/sessions/1/')).length, 1);
+    subject.dispose();
+    pending.resolve({ id: 1, messages: [{ sender: 'user', message: 'Question' }] });
+    await exporting;
+    assert.equal(browser.frames.length, 0);
+  } finally { browser.dispose(); }
+});
+
 test('conversational directory entries appear in Animo Chat Response and retain their subject category', () => {
   const subject = panel(async () => []);
   try {
