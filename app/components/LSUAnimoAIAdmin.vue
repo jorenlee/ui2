@@ -9,7 +9,7 @@ const config = useRuntimeConfig()
 const endpoint = config.public.apiUrl
 
 // ─── TABS ─────────────────────────────────────────────────────────────
-const activeTab = ref('sessions') // 'sessions' | 'replied' | 'resolved' | 'irrelevant' | 'archived' | 'faqs' | 'stats'
+const activeTab = ref('sessions') // Session tabs, knowledge and stats
 const isSessionTab = computed(() => ['sessions', 'replied', 'resolved', 'irrelevant', 'archived'].includes(activeTab.value))
 
 // ─── STATS ────────────────────────────────────────────────────────────
@@ -591,13 +591,19 @@ const toggleAllSessions = () => {
 
 // ─── FAQs ─────────────────────────────────────────────────────────────
 const faqs = ref([])
-const responseCategory = 'Animo Chat Response'
-const isResponseTab = computed(() => activeTab.value === 'responses')
-const isConversationalEntry = faq => ['conversational', 'communication_policy'].includes(faq.response_mode) || faq.category === responseCategory
-const communicationCategories = computed(() => [...new Set(faqs.value.filter(faq => faq.response_mode === 'communication_policy').map(faq => faq.category))].sort())
-const responseFaqs = computed(() => faqs.value.filter(isConversationalEntry))
-const universityFaqs = computed(() => faqs.value.filter(faq => !isConversationalEntry(faq)))
-const displayedFaqs = computed(() => isResponseTab.value ? responseFaqs.value : universityFaqs.value)
+const knowledgeSearch = ref('')
+const knowledgeCategory = ref('')
+const categoryLabel = category => category === 'Animo Chat Response' ? 'Conversation' : category
+const knowledgeCategories = computed(() => [...new Set([
+  'General', 'Admissions', 'Enrollment', 'Tuition & Fees', 'Academics', 'Scholarships',
+  'Campus Life', 'Contact', 'Other', ...faqs.value.map(entry => entry.category).filter(Boolean),
+])].sort())
+const displayedFaqs = computed(() => {
+  const query = knowledgeSearch.value.trim().toLowerCase()
+  return faqs.value.filter(entry => (!knowledgeCategory.value || entry.category === knowledgeCategory.value) &&
+    (!query || [entry.question, entry.answer, entry.keywords, categoryLabel(entry.category)]
+      .some(value => String(value || '').toLowerCase().includes(query))))
+})
 const faqsLoading = ref(false)
 const faqsError = ref('')
 
@@ -610,8 +616,8 @@ const selectedFaqIds = ref([])
 const bulkDeletingFaqs = ref(false)
 
 const defaultFaqForm = () => ({
-  question: '', answer: '', keywords: '', category: isResponseTab.value ? responseCategory : 'General',
-  response_mode: isResponseTab.value ? 'conversational' : 'faq', is_active: true, priority: 0,
+  question: '', answer: '', keywords: '', category: 'General',
+  response_mode: 'conversational', is_active: true, priority: 0,
 })
 const faqForm = ref(defaultFaqForm())
 
@@ -620,7 +626,7 @@ const fetchFaqs = async () => {
   faqsError.value = ''
   try {
     faqs.value = await $fetch(`${endpoint}/api/lsuanimoaichat/faqs/admin/`)
-  } catch { faqsError.value = 'Failed to load FAQs.' }
+  } catch { faqsError.value = 'Failed to load knowledge entries.' }
   finally { faqsLoading.value = false }
 }
 
@@ -633,7 +639,7 @@ const openCreateFaq = () => {
 }
 
 const openEditFaq = (faq) => {
-  faqForm.value = { ...faq }
+  faqForm.value = { ...faq, response_mode: faq.response_mode === 'communication_policy' ? 'communication_policy' : 'conversational' }
   editingFaqId.value = faq.id
   faqModalMode.value = 'edit'
   faqSaveError.value = ''
@@ -646,21 +652,21 @@ const saveFaq = async () => {
     if (faqModalMode.value === 'create') {
       const res = await $fetch(`${endpoint}/api/lsuanimoaichat/faqs/create/`, { method: 'POST', body: faqForm.value })
       faqs.value.unshift(res)
-      showToast('FAQ created successfully!', 'success')
+      showToast('Knowledge entry created.', 'success')
     } else {
       const res = await $fetch(`${endpoint}/api/lsuanimoaichat/faqs/${editingFaqId.value}/edit/`, { method: 'PUT', body: faqForm.value })
       const idx = faqs.value.findIndex(f => f.id === editingFaqId.value)
       if (idx !== -1) faqs.value[idx] = res
-      showToast('FAQ updated successfully!', 'success')
+      showToast('Knowledge entry updated.', 'success')
     }
     showFaqModal.value = false
-  } catch { faqSaveError.value = 'Failed to save FAQ.' }
+  } catch { faqSaveError.value = 'Failed to save knowledge entry.' }
   finally { faqSaving.value = false }
 }
 
 const deleteFaq = async (faq) => {
-  const confirmed = await showConfirm(`Are you sure you want to delete FAQ: "${faq.question.slice(0, 60)}"?`, {
-    title: 'Delete FAQ',
+  const confirmed = await showConfirm(`Are you sure you want to delete knowledge entry: "${faq.question.slice(0, 60)}"?`, {
+    title: 'Delete knowledge entry',
     confirmText: 'Delete',
     type: 'danger',
   })
@@ -669,9 +675,9 @@ const deleteFaq = async (faq) => {
     await $fetch(`${endpoint}/api/lsuanimoaichat/faqs/${faq.id}/delete/`, { method: 'DELETE' })
     faqs.value = faqs.value.filter(f => f.id !== faq.id)
     selectedFaqIds.value = selectedFaqIds.value.filter(id => id !== faq.id)
-    showToast('FAQ deleted successfully.', 'success')
+    showToast('Knowledge entry deleted.', 'success')
   } catch {
-    showToast('Failed to delete FAQ.', 'error')
+    showToast('Failed to delete knowledge entry.', 'error')
   }
 }
 
@@ -726,9 +732,9 @@ const toggleFaqActive = async (faq) => {
     })
     const idx = faqs.value.findIndex(f => f.id === faq.id)
     if (idx !== -1) faqs.value[idx] = res
-    showToast(`FAQ marked as ${res.is_active ? 'Active' : 'Inactive'}.`, 'success')
+    showToast(`Knowledge entry marked as ${res.is_active ? 'Active' : 'Inactive'}.`, 'success')
   } catch {
-    showToast('Failed to toggle FAQ.', 'error')
+    showToast('Failed to update knowledge entry.', 'error')
   }
 }
 
@@ -1062,8 +1068,13 @@ watch(activeTab, (tab) => {
   showDetail.value = false
   detailRequestId++
   if (isSessionTab.value) fetchSessions()
-  if (tab === 'faqs' || tab === 'responses') fetchFaqs()
+  if (tab === 'knowledge') fetchFaqs()
   if (tab === 'stats') fetchStats()
+})
+
+watch([knowledgeSearch, knowledgeCategory], () => {
+  const visible = new Set(displayedFaqs.value.map(entry => entry.id))
+  selectedFaqIds.value = selectedFaqIds.value.filter(id => visible.has(id))
 })
 
 // ─── HELPERS ──────────────────────────────────────────────────────────
@@ -1122,7 +1133,7 @@ const formatMessage = (message) => {
         </div>
         <div>
           <h1 class="ai-title">LSU Animo AI</h1>
-          <p class="ai-subtitle">Chat management, FAQ editor &amp; session analytics</p>
+          <p class="ai-subtitle">Conversational AI, knowledge base &amp; session analytics</p>
         </div>
       </div>
       <div class="ai-header-actions">
@@ -1160,7 +1171,7 @@ const formatMessage = (message) => {
       </div>
       <div class="ai-stat-card stat-faq">
         <div class="scard-icon"><i class="fa fa-question-circle"></i></div>
-        <div><div class="scard-num">{{ stats.active_faqs }}</div><div class="scard-label">Active FAQs</div></div>
+        <div><div class="scard-num">{{ stats.active_knowledge_entries ?? stats.active_faqs }}</div><div class="scard-label">Active Knowledge Entries</div></div>
       </div>
       <div class="ai-stat-card stat-resolved">
         <div class="scard-icon"><i class="fa fa-check-circle"></i></div>
@@ -1174,13 +1185,9 @@ const formatMessage = (message) => {
         <i class="fa fa-comments"></i> Chat Sessions
         <span class="tab-badge">{{ unresolvedSessions.length }}</span>
       </button>
-      <button :class="['tab-btn', activeTab === 'faqs' ? 'tab-active' : '']" @click="activeTab = 'faqs'">
-        <i class="fa fa-question-circle"></i> FAQ Manager
-        <span class="tab-badge">{{ universityFaqs.length }}</span>
-      </button>
-      <button :class="['tab-btn', activeTab === 'responses' ? 'tab-active' : '']" @click="activeTab = 'responses'">
-        <i class="fa fa-comment-dots"></i> Animo Chat Response
-        <span class="tab-badge">{{ responseFaqs.length }}</span>
+      <button :class="['tab-btn', activeTab === 'knowledge' ? 'tab-active' : '']" @click="activeTab = 'knowledge'">
+        <i class="fa fa-book-open"></i> Knowledge Base
+        <span class="tab-badge">{{ faqs.length }}</span>
       </button>
       <button :class="['tab-btn', activeTab === 'replied' ? 'tab-active' : '']" @click="activeTab = 'replied'">
         <i class="fa fa-headset"></i> Newly replied by Tech Support
@@ -1383,8 +1390,8 @@ const formatMessage = (message) => {
                   <span>{{ msg.reply_to.message }}</span>
                 </button>
                 <div class="det-msg-body" v-html="formatMessage(msg.message)"></div>
-                <div v-if="msg.faq_matched" class="det-faq-tag">
-                  <i class="fa fa-tag"></i> {{ ['conversation', 'conversation_fallback', 'communication_policy'].includes(msg.source) ? 'Reference information used' : 'FAQ matched' }}
+                <div v-if="msg.faq_matched && msg.source !== 'ai_unavailable'" class="det-faq-tag">
+                  <i class="fa fa-tag"></i> Knowledge reference
                 </div>
                 <div v-if="msg.sender === 'bot' && msg.communication_level" class="det-faq-tag">
                   {{ { 1: 'Gentle reminder', 2: 'Firm reminder', 3: 'Final courtesy reminder', 4: 'Safety guidance' }[msg.communication_level] }}
@@ -1456,58 +1463,44 @@ const formatMessage = (message) => {
     <!-- ════════════════════════════════════════ -->
     <!-- TAB: FAQ MANAGER                        -->
     <!-- ════════════════════════════════════════ -->
-    <div v-if="activeTab === 'faqs' || isResponseTab" class="tab-content">
-      <p v-if="isResponseTab" class="response-tab-note">Manage greetings and everyday conversation replies. Add alternate phrases as comma-separated keywords. Changes apply to the next message.</p>
-
-      <!-- Toolbar -->
-      <div class="toolbar">
-        <div style="flex:1"></div>
+    <div v-if="activeTab === 'knowledge'" class="tab-content">
+      <p class="response-tab-note">Manage university facts, conversation guidance and policies in one knowledge base. The AI uses these references to compose each reply.</p>
+      <div class="toolbar knowledge-toolbar">
+        <input v-model="knowledgeSearch" class="ff-input knowledge-search" aria-label="Search knowledge base" placeholder="Search topics, reference information or keywords..." />
+        <select v-model="knowledgeCategory" class="ff-input knowledge-filter" aria-label="Filter knowledge category">
+          <option value="">All categories</option>
+          <option v-for="category in knowledgeCategories" :key="category" :value="category">{{ categoryLabel(category) }}</option>
+        </select>
         <button v-if="selectedFaqIds.length" class="btn-danger" :disabled="bulkDeletingFaqs" @click="bulkDeleteFaqs">
           <i class="fa fa-trash"></i> Delete {{ selectedFaqIds.length }}
         </button>
-        <button class="btn-primary" @click="openCreateFaq">
-          <i class="fa fa-plus"></i> {{ isResponseTab ? 'Add response' : 'Add FAQ' }}
-        </button>
+        <button class="btn-primary" @click="openCreateFaq"><i class="fa fa-plus"></i> Add knowledge</button>
       </div>
-
-      <div v-if="faqsLoading" class="ai-loading"><div class="spinner"></div> Loading FAQs…</div>
+      <div v-if="faqsLoading" class="ai-loading"><div class="spinner"></div> Loading knowledge entries...</div>
       <div v-else-if="faqsError" class="ai-error">{{ faqsError }}</div>
-
       <div v-else class="ai-table-wrap">
         <table class="ai-table">
           <thead>
             <tr>
               <th><input type="checkbox" :checked="allFaqsSelected" :indeterminate="selectedFaqIds.length > 0 && !allFaqsSelected" @change="toggleAllFaqs" /></th>
-              <th>#</th>
-              <th>{{ isResponseTab ? 'Phrase / Greeting' : 'Question' }}</th>
-              <th v-if="isResponseTab">Reply</th>
-              <th>Category</th>
-              <th>Keywords</th>
-              <th>Priority</th>
-              <th>Active</th>
-              <th>Actions</th>
+              <th>#</th><th>Topic / Question</th><th>Reference information</th><th>Category</th>
+              <th>Keywords</th><th>Priority</th><th>Active</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="displayedFaqs.length === 0">
-              <td :colspan="isResponseTab ? 9 : 8" class="empty-row"><i class="fa fa-question-circle"></i> {{ isResponseTab ? 'No common responses yet. Add a greeting or reply.' : 'No FAQs yet. Add one to train the chatbot!' }}</td>
-            </tr>
+            <tr v-if="displayedFaqs.length === 0"><td colspan="9" class="empty-row">No knowledge entries match. Add a reference or change your filters.</td></tr>
             <tr v-for="(faq, idx) in displayedFaqs" :key="faq.id" :class="{ 'row-selected': selectedFaqIds.includes(faq.id) }">
               <td><input type="checkbox" :checked="selectedFaqIds.includes(faq.id)" @change="toggleFaqSelect(faq.id)" /></td>
               <td class="td-num">{{ idx + 1 }}</td>
               <td class="td-bold faq-q">{{ faq.question }}</td>
-              <td v-if="isResponseTab" class="response-preview">{{ faq.answer }}</td>
-              <td><span class="cat-badge">{{ faq.category }}</span></td>
-              <td class="td-muted faq-kw">{{ faq.keywords || '—' }}</td>
+              <td class="response-preview"><div class="knowledge-reference-preview">{{ faq.answer }}</div></td>
+              <td><span class="cat-badge">{{ categoryLabel(faq.category) }}</span></td>
+              <td class="td-muted faq-kw">{{ faq.keywords || '-' }}</td>
               <td class="td-center">{{ faq.priority }}</td>
-              <td class="td-center">
-                <button :class="['toggle-btn', faq.is_active ? 'toggle-on' : 'toggle-off']" @click="toggleFaqActive(faq)">
-                  {{ faq.is_active ? '✓ On' : '○ Off' }}
-                </button>
-              </td>
+              <td class="td-center"><button :class="['toggle-btn', faq.is_active ? 'toggle-on' : 'toggle-off']" @click="toggleFaqActive(faq)">{{ faq.is_active ? 'On' : 'Off' }}</button></td>
               <td class="td-actions">
-                <button class="action-btn edit-btn" @click="openEditFaq(faq)"><i class="fa fa-pencil"></i></button>
-                <button class="action-btn del-btn" @click="deleteFaq(faq)"><i class="fa fa-trash"></i></button>
+                <button class="action-btn edit-btn" @click="openEditFaq(faq)" aria-label="Edit knowledge entry"><i class="fa fa-pencil"></i></button>
+                <button class="action-btn del-btn" @click="deleteFaq(faq)" aria-label="Delete knowledge entry"><i class="fa fa-trash"></i></button>
               </td>
             </tr>
           </tbody>
@@ -1515,7 +1508,6 @@ const formatMessage = (message) => {
       </div>
     </div>
 
-    <!-- ─── FAQ MODAL ─────────────────────────── -->
     <teleport to="body">
       <transition name="modal-fade">
         <div v-if="showFaqModal" class="modal-overlay" @click.self="showFaqModal=false">
@@ -1523,7 +1515,7 @@ const formatMessage = (message) => {
             <div class="modal-header">
               <div class="modal-title-area">
                 <i :class="['fa', faqModalMode==='create' ? 'fa-plus-circle' : 'fa-pencil']"></i>
-                {{ isResponseTab ? (faqModalMode === 'create' ? 'Add Animo Chat Response' : 'Edit Animo Chat Response') : (faqModalMode === 'create' ? 'Add New FAQ' : 'Edit FAQ') }}
+                {{ faqModalMode === 'create' ? 'Add knowledge' : 'Edit knowledge' }}
               </div>
               <button class="modal-close" @click="showFaqModal=false"><i class="fa fa-times"></i></button>
             </div>
@@ -1531,20 +1523,19 @@ const formatMessage = (message) => {
               <div v-if="faqSaveError" class="form-error">{{ faqSaveError }}</div>
               <div class="faq-form">
                 <div class="ff-group ff-full">
-                  <label>Question / Trigger Phrase <span class="req">*</span></label>
+                  <label>Topic / Question <span class="req">*</span></label>
                   <textarea v-model="faqForm.question" class="ff-input" rows="3" placeholder="e.g. Who is the university president?"></textarea>
                 </div>
                 <div class="ff-group ff-full">
-                  <label>{{ faqForm.response_mode !== 'faq' ? 'Reference information' : 'Answer' }} <span class="req">*</span></label>
-                  <textarea v-model="faqForm.answer" class="ff-input" rows="5" :placeholder="faqForm.response_mode !== 'faq' ? 'Reference information or response guidance the assistant can use…' : 'The bot\'s response…'"></textarea>
+                  <label>Reference information <span class="req">*</span></label>
+                  <textarea v-model="faqForm.answer" class="ff-input" rows="5" placeholder="Verified facts, official links or guidance the AI should use..."></textarea>
                   <span v-if="faqForm.response_mode === 'conversational'" class="ff-hint">The assistant writes each reply using this information and the visitor's question.</span>
                   <span v-if="faqForm.response_mode === 'communication_policy'" class="ff-hint">Guides respectful replies after the assistant considers the message's meaning and context.</span>
                 </div>
                 <div class="ff-group ff-full">
-                  <label>Reply style</label>
+                  <label>Entry type</label>
                   <select v-model="faqForm.response_mode" class="ff-input">
-                    <option value="conversational">Conversational — write a reply for each question</option>
-                    <option value="faq">Use the saved answer</option>
+                    <option value="conversational">Knowledge reference</option>
                     <option value="communication_policy">Professional communication guidance</option>
                   </select>
                 </div>
@@ -1556,19 +1547,7 @@ const formatMessage = (message) => {
                 <div class="ff-group">
                   <label>Category</label>
                   <select v-model="faqForm.category" class="ff-input">
-                    <option>Animo Chat Response</option>
-                    <option>University Administrators</option>
-                    <option>IT Services</option>
-                    <option v-for="category in communicationCategories" :key="category">{{ category }}</option>
-                    <option>General</option>
-                    <option>Admissions</option>
-                    <option>Enrollment</option>
-                    <option>Tuition & Fees</option>
-                    <option>Scholarships</option>
-                    <option>Academic Calendar</option>
-                    <option>Campus Services</option>
-                    <option>Contact</option>
-                    <option>Other</option>
+                    <option v-for="category in knowledgeCategories" :key="category" :value="category">{{ categoryLabel(category) }}</option>
                   </select>
                 </div>
                 <div class="ff-group">
@@ -1588,7 +1567,7 @@ const formatMessage = (message) => {
               <button class="btn-ghost" @click="showFaqModal=false">Cancel</button>
               <button class="btn-primary" :disabled="faqSaving" @click="saveFaq">
                 <span v-if="faqSaving"><i class="fa fa-spinner fa-spin"></i> Saving…</span>
-                <span v-else><i class="fa fa-save"></i> {{ isResponseTab ? 'Save response' : 'Save FAQ' }}</span>
+                <span v-else><i class="fa fa-save"></i> Save knowledge</span>
               </button>
             </div>
           </div>
@@ -1947,6 +1926,10 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .modal-body { padding:20px;overflow-y:auto;flex:1; }
 .form-error { background:#fee2e2;color:#b91c1c;padding:10px;border-radius:8px;font-size:13px;margin-bottom:12px; }
 .faq-form { display:grid;grid-template-columns:repeat(2,1fr);gap:14px; }
+.knowledge-toolbar { flex-wrap:wrap;align-items:center; }
+.knowledge-toolbar .knowledge-search { flex:1 1 260px;width:auto;min-width:180px; }
+.knowledge-toolbar .knowledge-filter { width:auto;min-width:160px;max-width:220px; }
+.knowledge-reference-preview { display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;min-width:240px;max-width:520px; }
 .ff-group { display:flex;flex-direction:column;gap:4px; }
 .ff-full { grid-column:1/-1; }
 .ff-group label { font-size:11.5px;font-weight:600;color:#475569; }

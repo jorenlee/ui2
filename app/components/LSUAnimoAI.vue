@@ -829,7 +829,8 @@ const sendQuick = (item) => {
 // ─── AI SOURCE LABEL ──────────────────────────────────────────────────
 const sourceLabel = (src) => {
   if (!src) return null
-  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'Animo Chat Response', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (src === 'ai_unavailable') return { icon: 'fa fa-triangle-exclamation', text: 'AI temporarily unavailable', cls: 'text-amber-700 border-amber-200 bg-amber-50' }
+  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'Animo AI', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'conversation_fallback') return { icon: 'fa fa-book-open', text: 'Reference answer', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'communication_policy') return { icon: 'fa fa-comments', text: 'Lasallian Reminder', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }

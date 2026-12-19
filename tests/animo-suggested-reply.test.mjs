@@ -887,25 +887,51 @@ test('PDF export blocks duplicate requests and stops if the admin panel unmounts
   } finally { browser.dispose(); }
 });
 
-test('conversational directory entries appear in Animo Chat Response and retain their subject category', () => {
+test('one knowledge base combines facts, conversation and policy entries with searchable categories', async () => {
   const subject = panel(async () => []);
   try {
     const s = subject.state;
     s.faqs.value = [
-      { id: 1, category: 'University Administrators', response_mode: 'conversational' },
-      { id: 2, category: 'Animo Chat Response', response_mode: 'faq' },
-      { id: 3, category: 'Admissions', response_mode: 'faq' },
-      { id: 4, category: 'Profanity', response_mode: 'communication_policy' },
+      { id: 1, question: 'President', answer: 'Verified appointment.', category: 'University Administrators', response_mode: 'conversational' },
+      { id: 2, question: 'Hello', answer: 'Friendly conversation guidance.', category: 'Animo Chat Response', response_mode: 'faq' },
+      { id: 3, question: 'Admission steps', answer: 'Visit enrollment.', category: 'Admissions', response_mode: 'faq' },
+      { id: 4, question: 'Respect', answer: 'Professional conduct.', category: 'Profanity', response_mode: 'communication_policy' },
     ];
-    assert.deepEqual(s.responseFaqs.value.map(item => item.id), [1, 2, 4]);
-    assert.deepEqual(s.communicationCategories.value, ['Profanity']);
-    assert.deepEqual(s.universityFaqs.value.map(item => item.id), [3]);
-    s.activeTab.value = 'responses';
+    assert.deepEqual(s.displayedFaqs.value.map(item => item.id), [1, 2, 3, 4]);
+    assert.equal(s.categoryLabel('Animo Chat Response'), 'Conversation');
+    s.knowledgeSearch.value = 'enrollment';
+    assert.deepEqual(s.displayedFaqs.value.map(item => item.id), [3]);
+    s.knowledgeSearch.value = '';
+    s.knowledgeCategory.value = 'Profanity';
+    assert.deepEqual(s.displayedFaqs.value.map(item => item.id), [4]);
     s.openCreateFaq();
     assert.equal(s.faqForm.value.response_mode, 'conversational');
-    s.openEditFaq(s.faqs.value[0]);
-    assert.equal(s.faqForm.value.category, 'University Administrators');
+    s.openEditFaq(s.faqs.value[2]);
+    assert.equal(s.faqForm.value.category, 'Admissions');
     assert.equal(s.faqForm.value.response_mode, 'conversational');
+    assert.ok(descriptor.template.content.includes('Knowledge Base'));
+    assert.ok(!descriptor.template.content.includes('FAQ Manager'));
+    assert.ok(!descriptor.template.content.includes('Use the saved answer'));
+  } finally { subject.dispose(); }
+});
+
+test('knowledge filters clear hidden selections and new entries save as conversational references', async () => {
+  const subject = panel(async (_url, options) => ({ id: 3, ...options?.body }));
+  try {
+    const s = subject.state;
+    s.faqs.value = [{ id: 1, question: 'Enrollment', category: 'Admissions' }, { id: 2, question: 'Hello', category: 'Conversation' }];
+    s.toggleAllFaqs();
+    s.knowledgeCategory.value = 'Admissions';
+    await Vue.nextTick();
+    assert.deepEqual([...s.selectedFaqIds.value], [1]);
+    s.openCreateFaq();
+    s.faqForm.value.question = 'Where to apply?';
+    s.faqForm.value.answer = 'The approved admission reference.';
+    await s.saveFaq();
+    const sent = subject.calls.find(call => call.url.endsWith('/faqs/create/'));
+    assert.equal(sent.options.body.response_mode, 'conversational');
+    assert.equal(s.faqs.value[0].id, 3);
+    assert.equal(s.showFaqModal.value, false);
   } finally { subject.dispose(); }
 });
 

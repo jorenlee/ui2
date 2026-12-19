@@ -59,6 +59,14 @@ test('document request Markdown links render with the exact URL and safe link la
   } finally { subject.dispose(); }
 });
 
+test('generated answers use the agent label and provider outages show an AI availability status', () => {
+  const subject = chat(async () => ({}));
+  try {
+    assert.equal(subject.state.sourceLabel('conversation').text, 'Animo AI');
+    assert.equal(subject.state.sourceLabel('ai_unavailable').text, 'AI temporarily unavailable');
+  } finally { subject.dispose(); }
+});
+
 test('public history retains the selected question quote without staff metadata and refreshes deleted quotes', async () => {
   let quote = { id: 1, sender: 'user', message: 'How about accounting?', staff_name: 'Private name', staff_avatar_url: 'https://example.com/private.jpg' };
   const subject = chat(async () => ({ messages: [{ id: 2, sender: 'human', message: 'Accounting hours.', reply_to: quote }] }));
