@@ -22,6 +22,29 @@ function chat(fetch) {
   return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
 }
 
+test('sending locks immediately so rapid submissions cannot create duplicate requests', async () => {
+  let calls = 0;
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  const subject = chat(async () => { calls++; return pending; });
+  try {
+    const s = subject.state;
+    s.inputText.value = 'How much is Nursing tuition?';
+    const first = s.sendMessage();
+    s.inputText.value = 'What scholarships do you offer?';
+    await s.sendMessage();
+    await Vue.nextTick();
+    assert.equal(calls, 1);
+    assert.equal(s.isSending.value, true);
+    assert.equal(s.inputText.value, 'What scholarships do you offer?');
+    resolve({ reply: 'For tuition, email fas@lsu.edu.ph.', source: 'faq_exact' });
+    await first;
+    assert.equal(s.isSending.value, false);
+    assert.equal(s.messages.value.filter(message => message.sender === 'user').length, 1);
+    assert.equal(s.messages.value.some(message => message.typing), false);
+  } finally { subject.dispose(); }
+});
+
 test('document request Markdown links render with the exact URL and safe link labels', () => {
   const subject = chat(async () => ({}));
   try {

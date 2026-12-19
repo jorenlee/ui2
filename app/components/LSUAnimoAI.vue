@@ -200,6 +200,11 @@ const quickReplies = [
   { icon: 'fa fa-file-lines', label: 'TOR & document requests', prompt: 'How do I request a Transcript of Records or TOR ?' },
   { icon: 'fa fa-hands-helping', label: 'Being Lasallian', prompt: 'How to be a Lasallian?' },
   { icon: 'fa fa-language', label: 'English at LSU', prompt: 'Is LSU English speaking?' },
+  { icon: 'fa fa-receipt', label: 'Receipts & account balance', prompt: 'How do I contact the Finance Office?' },
+  { icon: 'fa fa-book', label: 'Library & research', prompt: 'What library services are available?' },
+  { icon: 'fa fa-list-check', label: 'Student policies', prompt: 'Where can I find student policies?' },
+  { icon: 'fa fa-map-location-dot', label: 'Campus facilities', prompt: 'What facilities are available?' },
+  { icon: 'fa fa-landmark', label: 'About LSU', prompt: 'Where can I learn about LSU history?' },
 ]
 
 const now = () =>
@@ -754,6 +759,7 @@ const skipNameStep = async () => {
 const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text || isSending.value) return
+  isSending.value = true
   inputText.value = ''
   showMenu.value = false
 
@@ -763,7 +769,6 @@ const sendMessage = async () => {
   await nextTick()
   scrollToBottom()
 
-  isSending.value = true
   try {
     const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/send/`, {
       method: 'POST',

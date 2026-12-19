@@ -2,18 +2,17 @@
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import TUKIB from "~/components/TUKIB.vue";
 import OERAnnouncement from "~/components/OERAnnouncement.vue";
-import RCACallToAction from "~/components/RCACallToAction.vue";
 import UniversityAnnouncementCallToAction from "~/components/UniversityAnnouncementCallToAction.vue";
 import AnimoRunStoreCallToAction from "~/components/AnimoRunStoreCallToAction.vue";
+import RCACallToAction from "~/components/RCACallToAction.vue";
 import EnrollNowCallToAction from "~/components/EnrollNowCallToAction.vue";
 
-const announcements = [
-  { label: 'EnrollNowCallToAction', component: EnrollNowCallToAction },  
+const announcements = [ 
   { label: 'Announcements', component: UniversityAnnouncementCallToAction },
   { label: 'Animo Run Store', component: AnimoRunStoreCallToAction },
   { label: 'TUKIB', component: TUKIB },
   { label: 'OER', component: OERAnnouncement },
-
+  // { label: 'EnrollNowCallToAction', component: EnrollNowCallToAction }, 
   // { label: 'RCA', component: RCACallToAction },
 ];
 const activeAnnouncement = ref(0);
