@@ -1216,7 +1216,7 @@ onUnmounted(() => {
               <span v-if="showFeedback && unread > 0" class="rounded-full bg-emerald-700 px-1.5 text-[10px] text-white">{{ unreadLabel }}</span>
             </button>
             <button ref="feedbackTabRef" type="button" :aria-pressed="showFeedback" :class="['flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors', showFeedback ? 'bg-emerald-100 text-emerald-900' : 'text-slate-500 hover:bg-slate-50']" @click="openFeedback">
-              <i class="fa fa-star" aria-hidden="true"></i> Website feedback
+              <i class="fa fa-star" aria-hidden="true"></i> {{ showFeedback ? 'Please Rate us' : 'Website feedback' }}
             </button>
           </div>
 

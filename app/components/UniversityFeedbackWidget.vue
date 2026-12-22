@@ -99,7 +99,7 @@ onUnmounted(() => { if (clockTimer !== null) clearInterval(clockTimer) })
     </div>
     <form v-else class="mx-auto w-full max-w-xl space-y-3" @submit.prevent="submitFeedback">
       <div>
-        <h3 class="m-0 text-sm font-bold text-emerald-950">How’s your website experience?</h3>
+        <h3 class="m-0 text-sm font-bold text-emerald-950">Please Rate us</h3>
         <p class="mt-1 mb-0 text-xs leading-relaxed text-slate-600">Rate the LSU website or share an idea for improvement.</p>
       </div>
       <fieldset class="m-0 border-0 p-0">
