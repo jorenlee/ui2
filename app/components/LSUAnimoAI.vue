@@ -175,39 +175,9 @@ const unread       = ref(0)
 const unreadLabel = computed(() => unread.value > 99 ? '99+' : String(unread.value))
 const unreadDescription = computed(() => `${unread.value} unread ${unread.value === 1 ? 'response' : 'responses'}`)
 
-const visitorName  = ref('')
-const visitorEmail = ref('')
-const nameStep     = ref(false)
-
 let pollTimer = null
 let historyRevision = 0
-
-// ─── QUICK REPLIES ────────────────────────────────────────────────────
-const quickReplies = [
-  { icon: 'fa fa-coins', label: 'Tuition fees', prompt: 'How much are your tuition fee/s?' },
-  { icon: 'fa fa-calculator', label: 'Tuition computation', prompt: 'How is my full-semester tuition computed?' },
-  { icon: 'fa fa-credit-card', label: 'Pay tuition', prompt: 'How can continuing students pay online?' },
-  { icon: 'fa fa-bullhorn', label: 'MCC office', prompt: 'What is MCC?' },
-  { icon: 'fa fa-shield-halved', label: 'Bank details & privacy', prompt: 'How should I send sensitive information or bank account details?' },
-  { icon: 'fa fa-clipboard-list', label: 'Enrollment steps', prompt: 'What are the enrollment steps?' },
-  { icon: 'fa fa-laptop', label: 'Online enrollment', prompt: 'Is there an online enrollment?' },
-  { icon: 'fa fa-graduation-cap', label: 'Admission requirements', prompt: 'What are your admission requirements?' },
-  { icon: 'fa fa-book-open', label: 'Subjects & programs', prompt: 'What college programs do you offer?' },
-  { icon: 'fa fa-award', label: 'Scholarship programs', prompt: 'What scholarships do you offer?' },
-  { icon: 'fa fa-phone', label: 'Contact information', prompt: 'How do I contact your offices?' },
-  { icon: 'fa fa-calendar-days', label: 'Academic calendar', prompt: 'What is your schedule for events?' },
-  { icon: 'fa fa-file-lines', label: 'Memorandum', prompt: 'Where can I find the memorandum here' },
-  { icon: 'fa fa-bullhorn', label: 'Activity announcements', prompt: 'Was there an announcement about prescribed clothing colors this week?' },
-  { icon: 'fa fa-building-columns', label: 'Campus services', prompt: 'How to get my school documents? (TOR/Diploma/Form 137 etc.)' },
-  { icon: 'fa fa-file-lines', label: 'TOR & document requests', prompt: 'How do I request a Transcript of Records or TOR ?' },
-  { icon: 'fa fa-hands-helping', label: 'Being Lasallian', prompt: 'How to be a Lasallian?' },
-  { icon: 'fa fa-language', label: 'English at LSU', prompt: 'Is LSU English speaking?' },
-  { icon: 'fa fa-receipt', label: 'Receipts & account balance', prompt: 'How do I contact the Finance Office?' },
-  { icon: 'fa fa-book', label: 'Library & research', prompt: 'What library services are available?' },
-  { icon: 'fa fa-list-check', label: 'Student policies', prompt: 'Where can I find student policies?' },
-  { icon: 'fa fa-map-location-dot', label: 'Campus facilities', prompt: 'What facilities are available?' },
-  { icon: 'fa fa-landmark', label: 'About LSU', prompt: 'Where can I learn about LSU history?' },
-]
+let sessionStartPromise = null
 
 const now = () =>
   new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
@@ -220,8 +190,8 @@ const clearMissingSession = () => {
   sessionId.value = ''
   messages.value = []
   unread.value = 0
-  nameStep.value = true
   if (process.client) localStorage.removeItem(sessionStorageKey)
+  if (isOpen.value && !showAgentPick.value) pushBotWelcome()
 }
 
 const fetchHistory = async (silent = false) => {
@@ -241,8 +211,6 @@ const fetchHistory = async (silent = false) => {
       return
     }
     if (res) {
-      if (res.visitor_name && !visitorName.value) visitorName.value = res.visitor_name
-      if (res.visitor_email && !visitorEmail.value) visitorEmail.value = res.visitor_email
       if (Array.isArray(res.messages)) {
         if (res.messages.length > 0) {
           const mapped = res.messages.map(m => ({
@@ -276,7 +244,7 @@ const fetchHistory = async (silent = false) => {
             await nextTick()
             scrollToBottom()
           }
-        } else if (messages.value.length === 0 && !nameStep.value) {
+        } else if (messages.value.length === 0) {
           pushBotWelcome()
         }
       }
@@ -365,14 +333,9 @@ const openChat = async () => {
   isMinimized.value = false
   unread.value = 0
 
-  if (sessionId.value) {
-    await fetchHistory()
-    if (messages.value.length === 0 && !nameStep.value) {
-      pushBotWelcome()
-    }
-  } else if (messages.value.length === 0) {
-    nameStep.value = true
-  }
+  if (sessionId.value) await fetchHistory()
+  if (!sessionId.value) await startSession()
+  else if (messages.value.length === 0) pushBotWelcome()
 
   startPolling()
   await nextTick()
@@ -385,12 +348,9 @@ const pickAgent = async (gender) => {
   if (process.client) localStorage.setItem('lsuanimoai_agent_gender', gender)
   showAgentPick.value = false
 
-  if (sessionId.value) {
-    await fetchHistory()
-    if (messages.value.length === 0 && !nameStep.value) pushBotWelcome()
-  } else if (messages.value.length === 0) {
-    nameStep.value = true
-  }
+  if (sessionId.value) await fetchHistory()
+  if (!sessionId.value) await startSession()
+  else if (messages.value.length === 0) pushBotWelcome()
 
   startPolling()
   await nextTick()
@@ -413,14 +373,6 @@ const toggleMin = () => {
 
 const toggleMenu = () => {
   showMenu.value = !showMenu.value
-}
-
-const toggleNameStep = () => {
-  nameStep.value = !nameStep.value
-  showMenu.value = false
-  if (!nameStep.value) {
-    nextTick(scrollToBottom)
-  }
 }
 
 // ─── RESET CHAT ───────────────────────────────────────────────────────
@@ -468,18 +420,14 @@ const confirmDeleteChat = async () => {
   messages.value = []
   inputText.value = ''
   unread.value = 0
-  nameStep.value = false
   showMenu.value = false
   sessionId.value = ''
-  visitorName.value = ''
-  visitorEmail.value = ''
 
   if (process.client) {
     localStorage.removeItem(sessionStorageKey)
   }
 
-  // Start fresh — go back to name step
-  nameStep.value = true
+  pushBotWelcome()
   isDeleting.value = false
 }
 
@@ -490,7 +438,6 @@ const confirmResetChat = async () => {
   messages.value = []
   inputText.value = ''
   unread.value = 0
-  nameStep.value = false
   showMenu.value = false
   sessionId.value = ''
 
@@ -498,26 +445,7 @@ const confirmResetChat = async () => {
     localStorage.removeItem(sessionStorageKey)
   }
 
-  try {
-    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/start/`, {
-      method: 'POST',
-      body: {
-        visitor_name: visitorName.value,
-        visitor_email: visitorEmail.value,
-      },
-    })
-    if (res?.session_id) {
-      sessionId.value = res.session_id
-      if (process.client) {
-        localStorage.setItem(sessionStorageKey, res.session_id)
-      }
-    }
-  } catch {}
-
-  pushBotWelcome()
-  startPolling()
-  await nextTick()
-  scrollToBottom()
+  await startSession()
 }
 
 // ─── RESIZE, DRAG & MAXIMIZE LOGIC ────────────────────────────────────
@@ -725,54 +653,40 @@ const toggleMaximize = () => {
 
 // ─── WELCOME ──────────────────────────────────────────────────────────
 const pushBotWelcome = () => {
-  const firstName = visitorName.value.trim().split(/\s+/)[0]
-  const n = firstName ? `, ${firstName}` : ''
   messages.value.push({
     sender: 'bot',
-    text: `Hi${n}! Nice to meet you. I'm **LSU Animo Chat AI**, La Salle University's virtual assistant.\n\nWhat would you like to know about LSU today? You can ask about admissions, enrollment, tuition, scholarships, or campus services.\n\nType your question or choose a topic below. I'm here to help!`,
+    text: `Hi! I'm **LSU Animo Chat AI**, La Salle University's virtual assistant.\n\nWhat would you like to know about LSU today? You can ask about admissions, enrollment, tuition, scholarships, or campus services.\n\nType your question to get started. I'm here to help!`,
     source: 'greeting',
     time: now(),
   })
 }
 
-// ─── NAME STEP ────────────────────────────────────────────────────────
+// Start an anonymous conversation without collecting contact information.
 const startSession = async () => {
-  const isUpdating = messages.value.length > 0
-  nameStep.value = false
+  if (sessionStartPromise) return sessionStartPromise
+  const pending = (async () => {
+    try {
+      const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/start/`, {
+        method: 'POST', body: {},
+      })
+      if (res?.session_id) {
+        sessionId.value = res.session_id
+        if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
+      }
+    } catch {}
+    if (messages.value.length === 0) pushBotWelcome()
+    startPolling()
+    await nextTick()
+    scrollToBottom()
+  })()
+  sessionStartPromise = pending
   try {
-    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/start/`, {
-      method: 'POST',
-      body: {
-        session_id: sessionId.value,
-        visitor_name: visitorName.value,
-        visitor_email: visitorEmail.value,
-      },
-    })
-    sessionId.value = res.session_id
-    if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
-  } catch {}
-  if (!isUpdating && messages.value.length === 0) {
-    pushBotWelcome()
+    await pending
+  } finally {
+    if (sessionStartPromise === pending) sessionStartPromise = null
   }
-  startPolling()
-  await nextTick()
-  scrollToBottom()
 }
 
-const skipNameStep = async () => {
-  nameStep.value = false
-  try {
-    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/start/`, { method: 'POST', body: {} })
-    sessionId.value = res.session_id
-    if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
-  } catch {}
-  pushBotWelcome()
-  startPolling()
-  await nextTick()
-  scrollToBottom()
-}
-
-// ─── SEND MESSAGE ─────────────────────────────────────────────────────
 const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text || isSending.value) return
@@ -788,13 +702,12 @@ const sendMessage = async () => {
   scrollToBottom()
 
   try {
+    if (sessionStartPromise) await sessionStartPromise
     const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/send/`, {
       method: 'POST',
       body: {
         session_id: sessionId.value,
         message: text,
-        visitor_name: visitorName.value,
-        visitor_email: visitorEmail.value,
       },
     })
     if (res.session_id) {
@@ -838,12 +751,6 @@ const scrollToBottom = () => {
   }
 }
 
-const sendQuick = (item) => {
-  showMenu.value = false
-  const text = typeof item === 'object' && item ? (item.prompt || item.label) : String(item)
-  inputText.value = text
-  sendMessage()
-}
 
 // ─── AI SOURCE LABEL ──────────────────────────────────────────────────
 const sourceLabel = (src) => {
@@ -978,7 +885,7 @@ onUnmounted(() => {
 
         <!-- Tooltip wrapper -->
         <div class="group relative">
-          <!-- Tooltip: Beta Launch (flips below if near top) -->
+          <!-- Tooltip (flips below if near top) -->
           <div
             :class="[
               'pointer-events-none absolute right-1/2 translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-50',
@@ -988,7 +895,7 @@ onUnmounted(() => {
             <div v-if="fabIsNearTop" class="w-2 h-2 bg-slate-900 rotate-45 mx-auto -mb-1"></div>
             <div class="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap shadow-lg flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Beta Launch · Drag to move
+              Drag to move
             </div>
             <div v-if="!fabIsNearTop" class="w-2 h-2 bg-slate-900 rotate-45 mx-auto -mt-1"></div>
           </div>
@@ -1085,7 +992,7 @@ onUnmounted(() => {
         <!-- ── HEADER (Draggable on mobile & desktop) ─────────────── -->
         <div
           :class="[
-            'relative flex items-center justify-between px-3 py-3 sm:pl-20 sm:pr-4 sm:pt-6 sm:pb-3 bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-700 flex-shrink-0 select-none shadow-sm rounded-t-2xl sm:rounded-t-3xl touch-none',
+            'relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-3 sm:pl-20 sm:pr-4 sm:pt-6 sm:pb-3 bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-700 flex-shrink-0 select-none shadow-sm rounded-t-2xl sm:rounded-t-3xl touch-none',
             isMaximized ? 'cursor-default' : (isDraggingBox ? 'cursor-grabbing' : 'cursor-grab')
           ]"
           @pointerdown="startBoxDrag"
@@ -1109,7 +1016,6 @@ onUnmounted(() => {
             <div class="min-w-0">
               <div class="text-white text-sm font-black leading-tight text-left flex items-center gap-1.5 sm:-ml-7">
                 <span class="truncate">Animo Chat</span>
-                <span class="text-[9px] font-black bg-emerald-400 text-emerald-900 px-1.5 py-0.5 rounded-full uppercase tracking-wide flex-shrink-0">Beta</span>
                 <span v-if="isFetching" class="w-1.5 h-1.5 rounded-full bg-emerald-200 animate-ping flex-shrink-0" title="Syncing"></span>
               </div>
             </div>
@@ -1131,7 +1037,7 @@ onUnmounted(() => {
               type="button"
               class="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white border-0 cursor-pointer flex items-center justify-center text-xs transition-colors"
               title="Switch AI Agent"
-              @click="showAgentPick = true; nameStep = false"
+              @click="showAgentPick = true"
             >
               <i class="fa fa-user-astronaut"></i>
             </button>
@@ -1143,15 +1049,6 @@ onUnmounted(() => {
               @click="toggleMaximize"
             >
               <i :class="['fa', isMaximized ? 'fa-compress' : 'fa-expand']"></i>
-            </button>
-            <!-- Update Name & Email -->
-            <button
-              type="button"
-              class="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white border-0 cursor-pointer flex items-center justify-center text-xs transition-colors"
-              :title="nameStep ? 'Back to Chat' : 'Update Contact Info'"
-              @click="toggleNameStep"
-            >
-              <i :class="['fa', nameStep ? 'fa-arrow-left' : 'fa-user-edit']"></i>
             </button>
             <!-- Minimize toggle -->
             <button
@@ -1172,6 +1069,15 @@ onUnmounted(() => {
               <i class="fa fa-times"></i>
             </button>
           </div>
+          <aside v-if="!isMinimized" aria-label="Data privacy disclaimer" class="col-span-2 mt-1 ml-[50px] sm:-ml-7 rounded-md border border-amber-200 border-l-2 border-l-amber-400 bg-amber-50 px-2 py-1 text-left text-amber-950">
+            <div class="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide leading-none">
+              <i class="fa fa-shield-halved text-amber-700" aria-hidden="true"></i>
+              <span>Privacy disclaimer</span>
+            </div>
+            <p class="mt-0.5 mb-0 text-[10px] leading-none">
+              Please <strong class="font-semibold">do not share bank account details or sensitive information here.</strong> Use the responsible office's official email and state the purpose of your request.
+            </p>
+          </aside>
         </div>
 
         <!-- ── BODY (hidden when minimized) ───────────────────────── -->
@@ -1211,77 +1117,11 @@ onUnmounted(() => {
             </div>
 
             <p class="text-[10px] text-slate-400 mt-1">You can change this anytime from the settings.</p>
-            <p class="text-[9px] text-slate-400/70 mt-2"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> Please do not share bank account details or sensitive information here. Use the responsible office's official email and state the purpose of your request.</p>
-          </div>
-
-          <!-- NAME STEP ─────────────────────────────────────────────── -->
-          <div v-if="nameStep && !showAgentPick" class="flex flex-col items-center gap-3 px-5 py-6 flex-1 bg-white overflow-y-auto">
-            <div class="w-20 h-20 rounded-full overflow-hidden border-4 border-emerald-100 shadow-md mb-1">
-              <img :src="agentAvatar" alt="Agent" class="w-full h-full object-cover" />
-            </div>
-            <div class="text-base font-black text-slate-800 text-center">
-              {{ messages.length > 0 ? 'Update Contact Information' : 'Welcome to Animo Chat!' }}
-            </div>
-            <p class="text-xs text-slate-600 text-center max-w-xs m-0">
-              {{ messages.length > 0 ? 'Update your name and email so our team can follow up.' : 'Before we start, may we know who we\'re talking to? (Optional)' }}
-            </p>
-            <input
-              v-model="visitorName"
-              class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs sm:text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all text-slate-800 bg-white"
-              placeholder="Your name"
-              maxlength="80"
-              @keydown.enter="startSession"
-            />
-            <input
-              v-model="visitorEmail"
-              type="email"
-              class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs sm:text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all text-slate-800 bg-white"
-              placeholder="Email address (for official follow-ups)"
-              maxlength="120"
-              @keydown.enter="startSession"
-            />
-            <div class="flex gap-2 w-full mt-2">
-              <button
-                type="button"
-                class="flex-1 bg-gradient-to-r from-emerald-700 to-emerald-600 text-white py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 transition-opacity border-0 cursor-pointer shadow-md"
-                @click="startSession"
-              >
-                <i :class="['fa', messages.length > 0 ? 'fa-check' : 'fa-comments']"></i>
-                {{ messages.length > 0 ? 'Save & Return' : 'Start Chat' }}
-              </button>
-              <button
-                type="button"
-                class="px-4 py-2.5 border border-slate-200 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 cursor-pointer transition-colors"
-                @click="messages.length > 0 ? (nameStep = false) : skipNameStep()"
-              >
-                {{ messages.length > 0 ? 'Back' : 'Skip' }}
-              </button>
-            </div>
-
-            <!-- Reset Chat Link (When in Update Contact screen and active conversation exists) -->
-            <div v-if="messages.length > 0" class="w-full pt-3 mt-1 border-t border-slate-100 flex flex-col items-center gap-1">
-              <button
-                type="button"
-                class="text-xs font-semibold text-rose-600 hover:text-rose-700 flex items-center gap-1.5 py-1.5 px-3 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer border-0 bg-transparent"
-                @click="promptResetChat"
-              >
-                <i class="fa fa-rotate-right"></i>
-                Reset Chat &amp; Start Over
-              </button>
-              <button
-                type="button"
-                class="text-xs font-semibold text-rose-500 hover:text-rose-700 flex items-center gap-1.5 py-1.5 px-3 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer border-0 bg-transparent"
-                @click="promptDeleteChat"
-              >
-                <i class="fa fa-trash-can"></i>
-                Delete Chat History
-              </button>
-            </div>
           </div>
 
           <!-- CHAT MESSAGES ────────────────────────────────────────── -->
           <div
-            v-else-if="!showAgentPick && !nameStep"
+            v-if="!showAgentPick"
             ref="chatBodyRef"
             class="flex-1 overflow-y-auto px-3.5 py-3 flex flex-col gap-2.5 bg-slate-50/70 scroll-smooth min-h-[280px]"
             style="scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;"
@@ -1363,22 +1203,7 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Quick reply chips — shown after first bot message only -->
-            <div
-              v-if="messages.length === 1 && messages[0].sender === 'bot'"
-              class="flex flex-wrap gap-1.5 mt-2"
-            >
-              <button
-                v-for="qr in quickReplies"
-                :key="qr.label"
-                type="button"
-                class="px-3 py-1.5 rounded-full border border-emerald-500/40 bg-white text-emerald-800 text-xs font-semibold hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-all cursor-pointer shadow-xs active:scale-95 flex items-center gap-1.5 group"
-                @click="sendQuick(qr)"
-              >
-                <i :class="[qr.icon, 'text-xs text-emerald-700 transition-colors group-hover:text-white']"></i>
-                <span>{{ qr.label }}</span>
-              </button>
-            </div>
+
           </div>
 
           <!-- ── MAIN MENU PANEL ──────────────────────────────────── -->
@@ -1388,13 +1213,13 @@ onUnmounted(() => {
             leave-active-class="transition duration-150 ease-in"
             leave-to-class="opacity-0 translate-y-2"
           >
-            <div v-if="showMenu && !nameStep" class="flex-shrink-0 border-t border-emerald-500/30 bg-white shadow-[0_-8px_24px_rgba(0,0,0,.08)]">
+            <div v-if="showMenu && !showAgentPick" class="flex-shrink-0 border-t border-emerald-500/30 bg-white shadow-[0_-8px_24px_rgba(0,0,0,.08)]">
               <!-- Panel header -->
               <div class="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-100">
                 <img :src="LSU_SEAL" alt="LSU" class="w-6 h-6 object-contain flex-shrink-0" />
                 <div class="flex-1 min-w-0">
-                  <div class="text-xs font-bold text-emerald-900">Explore Topics</div>
-                  <div class="text-[10px] text-slate-500">Instant answers to frequently asked questions</div>
+                  <div class="text-xs font-bold text-emerald-900">Chat options</div>
+                  <div class="text-[10px] text-slate-500">Manage your conversation</div>
                 </div>
                 <button
                   type="button"
@@ -1406,19 +1231,6 @@ onUnmounted(() => {
               </div>
               <!-- Menu items -->
               <div class="flex flex-col max-h-[190px] overflow-y-auto" style="scrollbar-width:thin;">
-                <button
-                  v-for="qr in quickReplies"
-                  :key="qr.label"
-                  type="button"
-                  class="flex items-center justify-between px-4 py-2.5 border-0 border-b border-slate-100 last:border-b-0 bg-transparent hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 text-xs font-medium text-left cursor-pointer transition-colors w-full group"
-                  @click="sendQuick(qr)"
-                >
-                  <span class="flex items-center gap-2.5">
-                    <i :class="[qr.icon, 'text-xs w-4 text-center text-emerald-700 group-hover:text-emerald-800 transition-colors']"></i>
-                    <span>{{ qr.label }}</span>
-                  </span>
-                  <i class="fa fa-chevron-right text-[10px] text-slate-400 group-hover:text-emerald-600 transition-colors"></i>
-                </button>
                 <!-- Reset Chat from menu -->
                 <button
                   type="button"
@@ -1448,7 +1260,7 @@ onUnmounted(() => {
           </Transition>
 
           <!-- ── INPUT ROW ─────────────────────────────────────────── -->
-          <div v-if="!nameStep" class="flex items-end border-t border-slate-200 bg-white flex-shrink-0 relative">
+          <div v-if="!showAgentPick" class="flex items-end border-t border-slate-200 bg-white flex-shrink-0 relative">
             <!-- Main menu toggle button -->
             <button
               type="button"
@@ -1458,10 +1270,10 @@ onUnmounted(() => {
                   ? 'bg-emerald-100 text-emerald-800'
                   : 'bg-slate-50 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700'
               ]"
-              title="Browse Topics"
+              title="Chat options"
               @click="toggleMenu"
             >
-              <i class="fa fa-th-large text-sm"></i>
+              <i class="fa fa-ellipsis text-sm"></i>
             </button>
 
             <!-- Textarea + send -->
@@ -1492,10 +1304,9 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- ── FOOTER ────────────────────────────────────────────── -->
-          <div class="py-1.5 text-center text-[10px] text-slate-400 border-t border-slate-100 bg-white flex-shrink-0 select-none">
-            <div>Powered by <strong class="text-emerald-700">NPCC</strong> · La Salle University Ozamiz, Inc.</div>
-            <div class="text-[9px] text-slate-400/80 mt-0.5"><i class="fa fa-shield-halved text-emerald-600 mr-0.5"></i> Please do not share bank account details or sensitive information here. Use the responsible office's official email and state the purpose of your request.</div>
+          <!-- Credit stays at the bottom of the chat. -->
+          <div class="px-3 py-1.5 text-center text-[10px] text-slate-400 border-t border-slate-100 bg-white flex-shrink-0">
+            Powered by <strong class="text-emerald-700">NPCC</strong> · La Salle University Ozamiz, Inc.
           </div>
 
         </template>

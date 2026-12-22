@@ -28,6 +28,71 @@ function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://ex
   return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
 }
 
+test('choosing an agent starts and sends anonymously without a contact form', async () => {
+  const calls = [];
+  const subject = chat(async (url, options) => {
+    calls.push({ url, options });
+    return url.endsWith('/start/') ? { session_id: 'anonymous-chat' } : {
+      session_id: 'anonymous-chat', reply: 'A reply', source: 'conversation',
+    };
+  });
+  try {
+    const s = subject.state;
+    await s.pickAgent('female');
+    assert.equal(s.showAgentPick.value, false);
+    assert.equal(s.sessionId.value, 'anonymous-chat');
+    assert.deepEqual(calls[0].options.body, {});
+    assert.equal(s.messages.value.filter(message => message.source === 'greeting').length, 1);
+    s.inputText.value = 'Hello';
+    await s.sendMessage();
+    assert.deepEqual(calls[1].options.body, { session_id: 'anonymous-chat', message: 'Hello' });
+    assert.equal(s.visitorName, undefined);
+    assert.equal(s.visitorEmail, undefined);
+    assert.equal(s.nameStep, undefined);
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('rapid opens share one anonymous session start and one welcome', async () => {
+  let finish;
+  let calls = 0;
+  const subject = chat(() => {
+    calls++;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  try {
+    const s = subject.state;
+    s.agentGender.value = 'female';
+    const first = s.openChat();
+    const second = s.openChat();
+    assert.equal(calls, 1);
+    finish({ session_id: 'one-session' });
+    await Promise.all([first, second]);
+    assert.equal(s.sessionId.value, 'one-session');
+    assert.equal(s.messages.value.filter(message => message.source === 'greeting').length, 1);
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('sending during startup waits for its anonymous session instead of creating another', async () => {
+  let finish;
+  const sends = [];
+  const subject = chat(async (url, options) => {
+    if (url.endsWith('/start/')) return new Promise(resolve => { finish = resolve; });
+    sends.push(options.body);
+    return { session_id: 'pending-session', reply: 'Hello', source: 'conversation' };
+  });
+  try {
+    const s = subject.state;
+    const starting = s.startSession();
+    s.inputText.value = 'Hello';
+    const sending = s.sendMessage();
+    await Vue.nextTick();
+    assert.equal(sends.length, 0);
+    finish({ session_id: 'pending-session' });
+    await Promise.all([starting, sending]);
+    assert.deepEqual(sends, [{ session_id: 'pending-session', message: 'Hello' }]);
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
 test('restoring sessions keeps localhost, production and API prefixes separate', async () => {
   const backends = ['http://localhost:8000', 'https://api.example/production', 'https://api.example/staging'];
   const storage = new Map([
@@ -82,7 +147,6 @@ test('missing saved history clears the expired session and preserves the visitor
     s.sessionId.value = 'deleted-chat';
     s.messages.value = [{ sender: 'bot', text: 'Deleted conversation' }];
     s.inputText.value = 'My unsent question';
-    s.visitorName.value = 'Mia';
     s.unread.value = 2;
     s.startPolling();
     await s.fetchHistory();
@@ -92,9 +156,7 @@ test('missing saved history clears the expired session and preserves the visitor
     assert.equal(storage.has(SESSION_KEY), false);
     assert.equal(s.messages.value.length, 0);
     assert.equal(s.unread.value, 0);
-    assert.equal(s.nameStep.value, true);
     assert.equal(s.inputText.value, 'My unsent question');
-    assert.equal(s.visitorName.value, 'Mia');
   } finally { subject.state.stopPolling(); subject.dispose(); }
 });
 
@@ -150,12 +212,11 @@ test('a history request started before a successful send cannot clear the active
     await pending;
     assert.equal(s.sessionId.value, 'active-chat');
     assert.ok(s.messages.value.some(message => message.text === 'New reply'));
-    assert.equal(s.nameStep.value, false);
   } finally { subject.state.stopPolling(); subject.dispose(); }
 });
 
 test('failed session starts keep no fabricated ID and the next send establishes a real session', async () => {
-  for (const action of ['startSession', 'skipNameStep', 'confirmResetChat']) {
+  for (const action of ['startSession', 'confirmResetChat']) {
     const storage = new Map();
     const subject = chat(async (url, options) => {
       if (url.endsWith('/start/')) throw new Error('Temporary connection failure');

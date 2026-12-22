@@ -20,6 +20,63 @@ const deferred = () => {
 const session = (id = 1, messages = [{ id: id * 10, sender: 'user', message: 'hii' }]) => ({ id, messages });
 const suggestion = (id = 10, reply = 'Hi! How can we help you today?') => ({ reply, for_user_message_id: id });
 
+test('active chat includes all legacy classifications while archive remains separate', async () => {
+  const rows = [
+    { id: 1, is_resolved: true, last_activity: '2026-12-01T00:00:00Z' },
+    { id: 2, is_irrelevant: true, last_activity: '2026-12-02T00:00:00Z' },
+    { id: 3, escalated_to_human: true, last_activity: '2026-12-03T00:00:00Z' },
+    { id: 4, workflow_status: 'replied', last_activity: '2026-12-04T00:00:00Z' },
+    { id: 5, is_archived: true, archived_at: '2026-12-05T00:00:00Z' },
+  ];
+  const subject = panel(async () => ({}), { listSessions: () => rows });
+  try {
+    const s = subject.state;
+    await s.fetchSessions();
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [4, 3, 2, 1]);
+    assert.equal(s.activeSessions.value.length, 4);
+    for (const row of rows.slice(0, 4)) assert.equal(s.sessionStatusLabel(row), 'Active');
+    assert.equal(s.sessionStatusLabel(rows[4]), 'Archived');
+    s.activeTab.value = 'archived';
+    await settle();
+    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [5]);
+    assert.equal(s.isSessionTab.value, true);
+    for (const retired of ['replied', 'resolved', 'irrelevant']) {
+      s.activeTab.value = retired;
+      await settle();
+      assert.equal(s.isSessionTab.value, false);
+    }
+  } finally { subject.dispose(); }
+});
+
+test('bulk move offers only chat and archive and refuses retired destinations', async () => {
+  const subject = panel(async () => ({}));
+  try {
+    const s = subject.state;
+    s.selectedSessionIds.value = [1];
+    assert.deepEqual(s.bulkMoveDestinations.map(option => option.value), ['sessions', 'archived']);
+    for (const destination of ['resolved', 'irrelevant', 'replied', 'escalated']) {
+      s.bulkMoveDestination.value = destination;
+      await s.bulkMoveSessions();
+    }
+    assert.equal(subject.calls.filter(call => call.url.endsWith('/bulk-move/')).length, 0);
+    assert.deepEqual(s.selectedSessionIds.value, [1]);
+  } finally { subject.dispose(); }
+});
+
+test('session search makes no escalation filter request', async () => {
+  const subject = panel(async () => []);
+  try {
+    const s = subject.state;
+    assert.equal(s.escalatedFilter, undefined);
+    s.sessionSearch.value = 'sample query';
+    await s.fetchSessions();
+    const request = subject.calls.find(call => call.url.includes('/sessions/?'));
+    assert.ok(request);
+    assert.equal(new URL(request.url).searchParams.get('search'), 'sample query');
+    assert.equal(new URL(request.url).searchParams.has('escalated'), false);
+  } finally { subject.dispose(); }
+});
+
 test('staff messages and suggestions render a safe, clickable Registrar request link', () => {
   const subject = panel(async () => session());
   try {
@@ -283,121 +340,12 @@ test('switching conversations clears a selected message and failed sends preserv
   } finally { subject.dispose(); }
 });
 
-test('moving and restoring a conversation updates lists and retains its resolved status', async () => {
-  let server = { ...session(), is_resolved: true, workflow_status: 'resolved', is_irrelevant: false };
-  const subject = panel(async (url, options) => {
-    if (url.endsWith('/relevance/')) {
-      server = { ...server, is_irrelevant: options.body.is_irrelevant,
-        workflow_status: options.body.is_irrelevant ? 'irrelevant' : 'resolved',
-        irrelevant_at: options.body.is_irrelevant ? '2026-12-05T03:00:00Z' : null };
-    }
-    return structuredClone(server);
-  }, { listSessions: () => [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    await s.openDetail({ id: 1 });
-    await s.setSessionIrrelevant(true);
-    await settle();
-    assert.equal(s.irrelevantSessions.value.length, 1);
-    assert.equal(s.resolvedSessions.value.length, 0);
-    assert.equal(s.unresolvedSessions.value.length, 0);
-    assert.equal(s.suggestionTarget.value, null);
-    assert.deepEqual(s.detailSession.value.messages, session().messages);
-    s.activeTab.value = 'irrelevant';
-    await settle();
-    assert.equal(s.isSessionTab.value, true);
-    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [1]);
-    await s.openDetail({ id: 1 });
-    await s.setSessionIrrelevant(false);
-    await settle();
-    assert.equal(s.irrelevantSessions.value.length, 0);
-    assert.equal(s.resolvedSessions.value.length, 1);
-    assert.equal(s.detailSession.value.is_resolved, true);
-  } finally { subject.dispose(); }
-});
 
-test('irrelevant tab sorts newest moves first and removes hidden selected rows', async () => {
-  const rows = [
-    { id: 1, is_irrelevant: true, irrelevant_at: '2026-12-04T00:00:00Z' },
-    { id: 2, is_irrelevant: true, irrelevant_at: '2026-12-05T00:00:00Z', is_resolved: true },
-    { id: 3, workflow_status: 'replied' },
-  ];
-  const subject = panel(async () => ({}), { listSessions: () => rows });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    s.selectedSessionIds.value = [3];
-    s.activeTab.value = 'irrelevant';
-    await settle();
-    assert.deepEqual(s.filteredSessions.value.map(row => row.id), [2, 1]);
-    assert.deepEqual(s.selectedSessionIds.value, []);
-    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [3]);
-    assert.equal(s.resolvedSessions.value.length, 0);
-  } finally { subject.dispose(); }
-});
 
-test('moving refuses unsent drafts and failed moves keep the original session', async () => {
-  const subject = panel(async url => {
-    if (url.endsWith('/relevance/')) throw new Error('offline');
-    if (url.endsWith('/suggested-reply/')) return suggestion();
-    return session();
-  });
-  try {
-    const s = subject.state;
-    await s.openDetail({ id: 1 });
-    s.adminReplyText.value = 'Unsent draft';
-    await s.setSessionIrrelevant(true);
-    assert.equal(subject.calls.filter(c => c.url.endsWith('/relevance/')).length, 0);
-    assert.equal(s.adminReplyText.value, 'Unsent draft');
-    s.adminReplyText.value = '';
-    await s.setSessionIrrelevant(true);
-    assert.equal(s.detailSession.value.is_irrelevant, undefined);
-    assert.equal(s.relevanceSaving.value, false);
-    assert.match(s.toast.value.message, /Failed to update/);
-  } finally { subject.dispose(); }
-});
 
-test('irrelevant conversations suppress suggestions, replies, and resolution changes', async () => {
-  const subject = panel(async () => ({ ...session(), is_irrelevant: true, workflow_status: 'irrelevant' }));
-  try {
-    const s = subject.state;
-    await s.openDetail({ id: 1 });
-    await settle();
-    s.adminReplyText.value = 'Hello';
-    await s.sendAdminReply();
-    await s.setSessionResolved(true);
-    assert.equal(s.suggestionTarget.value, null);
-    assert.equal(subject.calls.length, 1);
-  } finally { subject.dispose(); }
-});
 
-test('a delayed session refresh cannot undo a completed move', async () => {
-  const stale = deferred();
-  let server = session(), refreshes = 0;
-  const subject = panel(async (url, options) => {
-    if (url.endsWith('/relevance/')) {
-      server = { ...server, is_irrelevant: options.body.is_irrelevant, workflow_status: 'irrelevant' };
-    }
-    if (url.endsWith('/suggested-reply/')) return suggestion();
-    return structuredClone(server);
-  }, { listSessions: () => ++refreshes === 2 ? stale.promise : [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    await s.openDetail({ id: 1 });
-    const pending = s.fetchSessions({ silent: true });
-    await s.setSessionIrrelevant(true);
-    stale.resolve([session()]);
-    await pending;
-    await settle();
-    assert.equal(s.irrelevantSessions.value.length, 1);
-    assert.equal(s.detailSession.value.is_irrelevant, true);
-    assert.equal(s.unresolvedSessions.value.length, 0);
-  } finally { subject.dispose(); }
-});
 
-test('archiving and restoring preserves history and resolution while updating tab lists', async () => {
+test('archiving and restoring preserves legacy history while updating active and archived lists', async () => {
   let server = { ...session(), visitor_email: 'visitor@example.com', is_resolved: true, workflow_status: 'resolved' };
   const subject = panel(async (url, options) => {
     if (url.endsWith('/archive/')) {
@@ -414,9 +362,8 @@ test('archiving and restoring preserves history and resolution while updating ta
     await s.setSessionArchived(true);
     await settle();
     assert.equal(s.archivedSessions.value.length, 1);
-    assert.equal(s.resolvedSessions.value.length, 0);
-    assert.equal(s.unresolvedSessions.value.length, 0);
-    assert.equal(s.irrelevantSessions.value.length, 0);
+    assert.equal(s.activeSessions.value.length, 0);
+    assert.equal(s.activeSessions.value.length, 0);
     assert.equal(s.suggestionTarget.value, null);
     assert.equal(s.sessionStatusLabel(s.detailSession.value), 'Archived');
     assert.deepEqual(s.detailSession.value.messages, session().messages);
@@ -428,7 +375,7 @@ test('archiving and restoring preserves history and resolution while updating ta
     await s.setSessionArchived(false);
     await settle();
     assert.equal(s.archivedSessions.value.length, 0);
-    assert.equal(s.resolvedSessions.value.length, 1);
+    assert.equal(s.activeSessions.value.length, 1);
     assert.equal(s.detailSession.value.is_resolved, true);
     assert.equal(s.detailSession.value.archived_at, null);
   } finally { subject.dispose(); }
@@ -449,12 +396,11 @@ test('archived list sorts newest archived first and clears hidden selections', a
     await settle();
     assert.deepEqual(s.filteredSessions.value.map(row => row.id), [2, 1]);
     assert.deepEqual(s.selectedSessionIds.value, []);
-    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [3]);
-    assert.equal(s.resolvedSessions.value.length, 0);
+    assert.deepEqual(s.activeSessions.value.map(row => row.id), [3]);
   } finally { subject.dispose(); }
 });
 
-test('archived chats suppress suggestions, replies, resolution, and relevance changes', async () => {
+test('archived chats suppress suggestions and replies', async () => {
   const subject = panel(async () => ({ ...session(), is_archived: true, workflow_status: 'archived' }));
   try {
     const s = subject.state;
@@ -462,8 +408,6 @@ test('archived chats suppress suggestions, replies, resolution, and relevance ch
     await settle();
     s.adminReplyText.value = 'Hello';
     await s.sendAdminReply();
-    await s.setSessionResolved(true);
-    await s.setSessionIrrelevant(true);
     assert.equal(s.suggestionTarget.value, null);
     assert.equal(subject.calls.length, 1);
   } finally { subject.dispose(); }
@@ -497,11 +441,9 @@ test('the archive shortcut also archives irrelevant conversations with email add
     assert.equal(s.detailSession.value.is_archived, true);
     assert.equal(s.detailSession.value.is_irrelevant, true);
     assert.equal(s.archivedSessions.value.length, 1);
-    assert.equal(s.irrelevantSessions.value.length, 0);
     await s.setSessionArchived(false);
     await settle();
     assert.equal(s.detailSession.value.workflow_status, 'irrelevant');
-    assert.equal(s.irrelevantSessions.value.length, 1);
   } finally { subject.dispose(); }
 });
 
@@ -543,8 +485,6 @@ test('a delayed poll cannot undo an archive and mutations are disabled during ar
     await settle();
     const archiving = s.setSessionArchived(true);
     assert.equal(s.workflowSaving.value, true);
-    await s.setSessionResolved(true);
-    await s.setSessionIrrelevant(true);
     s.adminReplyText.value = 'Hello';
     await s.sendAdminReply();
     assert.equal(subject.calls.filter(c => /\/(resolution|relevance|reply)\/$/.test(c.url)).length, 0);
@@ -555,12 +495,12 @@ test('a delayed poll cannot undo an archive and mutations are disabled during ar
     await settle();
     assert.equal(s.detailSession.value.is_archived, true);
     assert.equal(s.archivedSessions.value.length, 1);
-    assert.equal(s.unresolvedSessions.value.length, 0);
+    assert.equal(s.activeSessions.value.length, 0);
   } finally { subject.dispose(); }
 });
 
-test('bulk move updates selected rows, tab counts, and detail while preserving history', async () => {
-  for (const destination of ['archived', 'resolved', 'irrelevant']) {
+test('bulk archive updates selected rows, tab counts, and detail while preserving history', async () => {
+  for (const destination of ['archived']) {
     let rows = [session(1), session(2), session(3)];
     const subject = panel(async (url, options) => {
       if (url.endsWith('/bulk-move/')) {
@@ -588,7 +528,7 @@ test('bulk move updates selected rows, tab counts, and detail while preserving h
       assert.equal(s.detailSession.value.workflow_status, destination);
       assert.deepEqual(s.detailSession.value.messages, session().messages);
       assert.equal(s[`${destination}Sessions`].value.length, 2);
-      assert.deepEqual(s.unresolvedSessions.value.map(row => row.id), [3]);
+      assert.deepEqual(s.activeSessions.value.map(row => row.id), [3]);
       assert.deepEqual(s.selectedSessionIds.value, []);
       assert.equal(s.bulkMoveDestination.value, '');
       assert.equal(s.bulkMovingSessions.value, false);
@@ -620,8 +560,7 @@ test('bulk move restores archived conversations to active lists using actual rep
     s.bulkMoveDestination.value = 'sessions';
     await s.bulkMoveSessions();
     assert.equal(s.archivedSessions.value.length, 0);
-    assert.equal(s.unresolvedSessions.value.length, 2);
-    assert.deepEqual(s.repliedSessions.value.map(row => row.id), [1]);
+    assert.equal(s.activeSessions.value.length, 2);
   } finally { subject.dispose(); }
 });
 
@@ -693,8 +632,6 @@ test('a pending bulk move prevents duplicate submissions and other workflow chan
     assert.equal(s.workflowSaving.value, true);
     await s.bulkMoveSessions();
     await s.setSessionArchived(true);
-    await s.setSessionResolved(true);
-    await s.setSessionIrrelevant(true);
     await s.bulkDeleteSessions();
     assert.equal(subject.calls.filter(call => call.options?.method === 'POST' && call.url.endsWith('/bulk-move/')).length, 1);
     assert.equal(subject.calls.filter(call => /\/(archive|resolution|relevance|bulk-delete)\/$/.test(call.url)).length, 0);
@@ -732,7 +669,7 @@ test('a delayed detail poll cannot undo a completed bulk move', async () => {
     assert.equal(s.detailSession.value.is_archived, true);
     assert.deepEqual(s.detailSession.value.messages, session().messages);
     assert.equal(s.archivedSessions.value.length, 1);
-    assert.equal(s.unresolvedSessions.value.length, 0);
+    assert.equal(s.activeSessions.value.length, 0);
   } finally { subject.dispose(); }
 });
 
@@ -971,8 +908,8 @@ test('suggests automatically, copies a draft, and sends only through Reply', asy
   } finally { subject.dispose(); }
 });
 
-test('reply delivery feedback distinguishes email success, failure, and missing addresses', async () => {
-  for (const status of ['sent', 'failed', 'not_provided']) {
+test('reply delivery feedback reports chat delivery regardless of legacy email status', async () => {
+  for (const status of ['disabled', 'sent', 'failed', 'not_provided']) {
     const subject = panel(async (url, options) => {
       if (url.endsWith('/suggested-reply/')) return suggestion();
       if (url.endsWith('/reply/')) return {
@@ -990,16 +927,8 @@ test('reply delivery feedback distinguishes email success, failure, and missing 
       assert.equal(s.detailSession.value.messages.at(-1).sender, 'human');
       assert.equal(s.adminReplyText.value, '');
       assert.equal(subject.calls.find(c => c.url.endsWith('/reply/')).options.retry, 0);
-      if (status === 'sent') {
-        assert.equal(s.toast.value.type, 'success');
-        assert.match(s.toast.value.message, /emailed to visitor@example.com/);
-      } else if (status === 'failed') {
-        assert.equal(s.toast.value.type, 'warning');
-        assert.match(s.toast.value.message, /saved in chat, but the email could not be sent/);
-      } else {
-        assert.equal(s.toast.value.type, 'info');
-        assert.match(s.toast.value.message, /No valid visitor email/);
-      }
+      assert.equal(s.toast.value.type, 'success');
+      assert.equal(s.toast.value.message, 'Reply sent in chat.');
     } finally { subject.dispose(); }
   }
 });
@@ -1138,163 +1067,5 @@ test('suggestions for a different message are never offered', async () => {
     await settle();
     assert.equal(subject.state.suggestedReply.value, '');
     assert.match(subject.state.suggestionError.value, /conversation changed/);
-  } finally { subject.dispose(); }
-});
-
-test('chat tabs filter and sort replied and resolved sessions with matching counts', async () => {
-  const rows = [
-    { id: 1, workflow_status: 'open', last_activity: '2026-12-04T01:00:00Z' },
-    { id: 2, workflow_status: 'replied', last_support_reply_at: '2026-12-04T03:00:00Z' },
-    { id: 3, workflow_status: 'replied', last_support_reply_at: '2026-12-04T02:00:00Z' },
-    { id: 4, is_resolved: true, workflow_status: 'resolved', resolved_at: '2026-12-04T04:00:00Z' },
-    { id: 5, is_resolved: true, workflow_status: 'resolved', resolved_at: '2026-12-04T05:00:00Z' },
-  ];
-  const subject = panel(async () => session(), { listSessions: () => structuredClone(rows) });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    assert.equal(s.filteredSessions.value.length, 3);
-    s.sessionPage.value = 9;
-    s.selectedSessionIds.value = [1];
-    s.activeTab.value = 'replied';
-    await settle();
-    assert.deepEqual(s.filteredSessions.value.map(r => r.id), [2, 3]);
-    assert.equal(s.repliedSessions.value.length, 2);
-    assert.equal(s.sessionPage.value, 1);
-    assert.deepEqual([...s.selectedSessionIds.value], []);
-    s.activeTab.value = 'resolved';
-    await settle();
-    assert.deepEqual(s.filteredSessions.value.map(r => r.id), [5, 4]);
-    assert.equal(s.resolvedSessions.value.length, 2);
-    assert.equal(s.sessionStatusLabel(rows[4]), 'Resolved');
-    s.activeTab.value = 'sessions';
-    await settle();
-    assert.equal(s.filteredSessions.value.length, 3);
-  } finally { subject.dispose(); }
-});
-
-test('resolving and reopening update the detail, tab counts, and suggestions', async () => {
-  let server = { ...session(), is_resolved: false, workflow_status: 'open' };
-  const subject = panel(async (url, options) => {
-    if (url.endsWith('/resolution/')) {
-      server = { ...server, is_resolved: options.body.is_resolved,
-        workflow_status: options.body.is_resolved ? 'resolved' : 'open',
-        resolved_at: options.body.is_resolved ? '2026-12-04T03:00:00Z' : null };
-      return structuredClone(server);
-    }
-    if (url.endsWith('/suggested-reply/')) return suggestion();
-    return structuredClone(server);
-  }, { listSessions: () => [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    await s.openDetail({ id: 1 });
-    await settle();
-    await s.setSessionResolved(true);
-    await settle();
-    assert.equal(s.detailSession.value.is_resolved, true);
-    assert.equal(s.resolvedSessions.value.length, 1);
-    assert.equal(s.suggestionTarget.value, null);
-    await s.setSessionResolved(false);
-    await settle();
-    assert.equal(s.detailSession.value.is_resolved, false);
-    assert.equal(s.resolvedSessions.value.length, 0);
-    assert.equal(s.suggestedReply.value, suggestion().reply);
-    assert.equal(subject.calls.filter(c => c.url.endsWith('/resolution/')).length, 2);
-    assert.equal(subject.calls.filter(c => c.url.endsWith('/reply/')).length, 0);
-  } finally { subject.dispose(); }
-});
-
-test('sending a staff reply moves the chat into the replied tab', async () => {
-  let server = { ...session(), is_resolved: false, workflow_status: 'open' };
-  const subject = panel(async (url, options) => {
-    if (url.endsWith('/suggested-reply/')) return suggestion();
-    if (url.endsWith('/reply/')) {
-      const reply = { id: 11, sender: 'human', message: options.body.message, created_at: '2026-12-04T03:00:00Z' };
-      server = { ...server, messages: [...server.messages, reply], workflow_status: 'replied', last_support_reply_at: reply.created_at };
-      return reply;
-    }
-    return structuredClone(server);
-  }, { listSessions: () => [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    await s.fetchSessions();
-    await s.openDetail({ id: 1 });
-    await settle();
-    s.adminReplyText.value = 'Here are the instructions.';
-    await s.sendAdminReply();
-    await settle();
-    assert.equal(s.repliedSessions.value.length, 1);
-    assert.equal(s.detailSession.value.workflow_status, 'replied');
-    s.activeTab.value = 'replied';
-    await settle();
-    assert.deepEqual(s.filteredSessions.value.map(r => r.id), [1]);
-  } finally { subject.dispose(); }
-});
-
-test('polling a new visitor message removes a chat from resolved and offers a new draft', async () => {
-  let server = { ...session(), is_resolved: true, workflow_status: 'resolved', resolved_at: '2026-12-04T03:00:00Z' };
-  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion(11) : structuredClone(server),
-    { listSessions: () => [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    s.activeTab.value = 'resolved';
-    await settle();
-    await s.openDetail({ id: 1 });
-    await settle();
-    assert.equal(s.resolvedSessions.value.length, 1);
-    server = { ...server, is_resolved: false, workflow_status: 'open', resolved_at: null,
-      messages: [...server.messages, { id: 11, sender: 'user', message: 'I need more help.' }] };
-    await s.pollAdminData();
-    await settle();
-    assert.equal(s.resolvedSessions.value.length, 0);
-    assert.equal(s.filteredSessions.value.length, 0);
-    assert.equal(s.detailSession.value.is_resolved, false);
-    assert.equal(s.suggestedReply.value, suggestion().reply);
-  } finally { subject.dispose(); }
-});
-
-test('a delayed poll cannot undo a completed resolution', async () => {
-  const pending = deferred();
-  let delayDetail = false;
-  let server = { ...session(), is_resolved: false, workflow_status: 'open' };
-  const subject = panel(async (url, options) => {
-    if (url.endsWith('/resolution/')) {
-      server = { ...server, is_resolved: options.body.is_resolved, workflow_status: 'resolved' };
-      return structuredClone(server);
-    }
-    if (url.endsWith('/suggested-reply/')) return suggestion();
-    if (delayDetail) return pending.promise;
-    return structuredClone(server);
-  }, { listSessions: () => [structuredClone(server)] });
-  try {
-    const s = subject.state;
-    await s.openDetail({ id: 1 });
-    await settle();
-    delayDetail = true;
-    const polling = s.pollAdminData();
-    await settle();
-    await s.setSessionResolved(true);
-    pending.resolve({ ...session(), is_resolved: false, workflow_status: 'open' });
-    await polling;
-    await settle();
-    assert.equal(s.detailSession.value.is_resolved, true);
-    assert.equal(s.suggestionTarget.value, null);
-  } finally { subject.dispose(); }
-});
-
-test('a failed resolution preserves the open chat and reports the error', async () => {
-  const subject = panel(async url => {
-    if (url.endsWith('/resolution/')) throw new Error('Unavailable');
-    return url.endsWith('/suggested-reply/') ? suggestion() : { ...session(), is_resolved: false };
-  });
-  try {
-    const s = subject.state;
-    await s.openDetail({ id: 1 });
-    await settle();
-    await s.setSessionResolved(true);
-    assert.equal(s.detailSession.value.is_resolved, false);
-    assert.equal(s.resolutionSaving.value, false);
-    assert.match(s.toast.value.message, /Failed to update chat status/);
   } finally { subject.dispose(); }
 });
