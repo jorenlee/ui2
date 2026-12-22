@@ -8,12 +8,21 @@ const MALE_AGENT   = 'https://lsu-media-styles.sgp1.digitaloceanspaces.com/AIAge
 const config = useRuntimeConfig()
 const endpoint = config.public.apiUrl.replace(/\/+$/, '')
 const sessionStorageKey = `lsuanimoai_session:${endpoint}`
+const feedbackPromptStorageKey = `ainimo_feedback_prompted:${endpoint}`
+const feedbackSubmissionStorageKey = `ainimo_feedback_last_submission:${endpoint}`
+const feedbackIdleDuration = 2 * 60 * 1000
+const feedbackQuestionThreshold = 8
+const feedbackActivityEvents = ['pointerdown', 'keydown', 'input', 'scroll']
 
 // ─── STATE ────────────────────────────────────────────────────────────
 const isOpen      = ref(false)
 const isMinimized = ref(false)
 const showIntro   = ref(false)
 const showMenu    = ref(false)
+const showFeedback = ref(false)
+const feedbackDraft = ref({ experience: '', message: '' })
+const feedbackPromptShown = ref(false)
+const questionCount = ref(0)
 const showResetConfirm = ref(false)
 const showDeleteConfirm = ref(false)
 const isDeleting = ref(false)
@@ -178,6 +187,70 @@ const unreadDescription = computed(() => `${unread.value} unread ${unread.value 
 let pollTimer = null
 let historyRevision = 0
 let sessionStartPromise = null
+let feedbackIdleTimer = null
+let lastChatActivityAt = Date.now()
+
+const stopFeedbackIdleTimer = () => {
+  if (feedbackIdleTimer !== null) {
+    clearTimeout(feedbackIdleTimer)
+    feedbackIdleTimer = null
+  }
+}
+
+const feedbackChatActive = () => process.client && isOpen.value && !isMinimized.value &&
+  !showFeedback.value && !showAgentPick.value && !document.hidden
+
+const feedbackPromptHandled = () => {
+  if (feedbackPromptShown.value) return true
+  if (!process.client || !sessionId.value) return false
+  try { return localStorage.getItem(feedbackPromptStorageKey) === sessionId.value } catch { return false }
+}
+
+const rememberFeedbackPrompt = () => {
+  if (!process.client || !sessionId.value) return
+  try { localStorage.setItem(feedbackPromptStorageKey, sessionId.value) } catch {}
+}
+
+const recentlySubmittedFeedback = () => {
+  if (!process.client) return false
+  try {
+    const submittedAt = Number(localStorage.getItem(feedbackSubmissionStorageKey))
+    const elapsed = Date.now() - submittedAt
+    return submittedAt > 0 && elapsed >= 0 && elapsed < 5 * 60 * 1000
+  } catch { return false }
+}
+
+const feedbackTabRef = ref(null)
+const maybePromptFeedback = (reason) => {
+  if (!feedbackChatActive() || feedbackPromptHandled() || recentlySubmittedFeedback() ||
+      isSending.value || isDeleting.value || showResetConfirm.value || showDeleteConfirm.value ||
+      inputText.value.trim()) return false
+  if (reason === 'questions' && questionCount.value < feedbackQuestionThreshold) return false
+  if (reason === 'idle' && Date.now() - lastChatActivityAt < feedbackIdleDuration) return false
+  openFeedback()
+  nextTick(() => feedbackTabRef.value?.focus({ preventScroll: true }))
+  return true
+}
+
+const recordChatActivity = () => {
+  lastChatActivityAt = Date.now()
+  stopFeedbackIdleTimer()
+  if (!feedbackChatActive() || feedbackPromptHandled()) return
+  feedbackIdleTimer = setTimeout(() => {
+    feedbackIdleTimer = null
+    maybePromptFeedback('idle')
+  }, feedbackIdleDuration)
+}
+
+const onFeedbackVisibilityChange = () => {
+  if (document.hidden) stopFeedbackIdleTimer()
+  else recordChatActivity()
+}
+
+const activateFeedbackPrompts = () => {
+  recordChatActivity()
+  maybePromptFeedback('questions')
+}
 
 const now = () =>
   new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })
@@ -190,6 +263,9 @@ const clearMissingSession = () => {
   sessionId.value = ''
   messages.value = []
   unread.value = 0
+  questionCount.value = 0
+  feedbackPromptShown.value = showFeedback.value
+  stopFeedbackIdleTimer()
   if (process.client) localStorage.removeItem(sessionStorageKey)
   if (isOpen.value && !showAgentPick.value) pushBotWelcome()
 }
@@ -212,6 +288,7 @@ const fetchHistory = async (silent = false) => {
     }
     if (res) {
       if (Array.isArray(res.messages)) {
+        questionCount.value = res.messages.filter(message => message.sender === 'user').length
         if (res.messages.length > 0) {
           const mapped = res.messages.map(m => ({
             id: m.id,
@@ -237,7 +314,7 @@ const fetchHistory = async (silent = false) => {
               messages.value.push({ sender: 'bot', text: '', typing: true, id: 'typing', time: '' })
             }
 
-            if (mapped.length > nonTypingCount && (!isOpen.value || isMinimized.value)) {
+            if (mapped.length > nonTypingCount && (!isOpen.value || isMinimized.value || showFeedback.value)) {
               unread.value += mapped.slice(nonTypingCount).filter(message => message.sender === 'bot' || message.sender === 'human').length
             }
 
@@ -289,6 +366,8 @@ onMounted(async () => {
   setTimeout(() => { showIntro.value = true }, 3000)
   setTimeout(() => { showIntro.value = false }, 16000)
   if (process.client) {
+    for (const event of feedbackActivityEvents) document.addEventListener(event, recordChatActivity, { capture: true, passive: true })
+    document.addEventListener('visibilitychange', onFeedbackVisibilityChange)
     const savedGender = localStorage.getItem('lsuanimoai_agent_gender')
     if (savedGender) agentGender.value = savedGender
     else showAgentPick.value = false // will show on first open
@@ -340,6 +419,7 @@ const openChat = async () => {
   startPolling()
   await nextTick()
   scrollToBottom()
+  activateFeedbackPrompts()
 }
 
 // Pick agent and proceed to chat
@@ -355,19 +435,23 @@ const pickAgent = async (gender) => {
   startPolling()
   await nextTick()
   scrollToBottom()
+  activateFeedbackPrompts()
 }
 
 const closeChat = () => {
   isOpen.value = false
+  stopFeedbackIdleTimer()
   startPolling()
 }
 
 const toggleMin = () => {
   isMinimized.value = !isMinimized.value
+  stopFeedbackIdleTimer()
   if (!isMinimized.value) {
     unread.value = 0
     startPolling()
     nextTick(scrollToBottom)
+    activateFeedbackPrompts()
   }
 }
 
@@ -375,8 +459,25 @@ const toggleMenu = () => {
   showMenu.value = !showMenu.value
 }
 
+const openFeedback = () => {
+  stopFeedbackIdleTimer()
+  feedbackPromptShown.value = true
+  rememberFeedbackPrompt()
+  showFeedback.value = true
+  showMenu.value = false
+  isMinimized.value = false
+}
+
+const openChatView = () => {
+  showFeedback.value = false
+  unread.value = 0
+  nextTick(scrollToBottom)
+  recordChatActivity()
+}
+
 // ─── RESET CHAT ───────────────────────────────────────────────────────
 const promptResetChat = () => {
+  openChatView()
   if (isMinimized.value) isMinimized.value = false
   if (messages.value.length === 0) {
     confirmResetChat()
@@ -387,6 +488,7 @@ const promptResetChat = () => {
 
 const cancelResetChat = () => {
   showResetConfirm.value = false
+  recordChatActivity()
 }
 
 // ─── DELETE CHAT HISTORY (removes from database) ──────────────────────
@@ -397,6 +499,7 @@ const promptDeleteChat = () => {
 
 const cancelDeleteChat = () => {
   showDeleteConfirm.value = false
+  recordChatActivity()
 }
 
 const confirmDeleteChat = async () => {
@@ -422,6 +525,9 @@ const confirmDeleteChat = async () => {
   unread.value = 0
   showMenu.value = false
   sessionId.value = ''
+  questionCount.value = 0
+  feedbackPromptShown.value = false
+  stopFeedbackIdleTimer()
 
   if (process.client) {
     localStorage.removeItem(sessionStorageKey)
@@ -429,6 +535,7 @@ const confirmDeleteChat = async () => {
 
   pushBotWelcome()
   isDeleting.value = false
+  recordChatActivity()
 }
 
 const confirmResetChat = async () => {
@@ -440,12 +547,16 @@ const confirmResetChat = async () => {
   unread.value = 0
   showMenu.value = false
   sessionId.value = ''
+  questionCount.value = 0
+  feedbackPromptShown.value = false
+  stopFeedbackIdleTimer()
 
   if (process.client) {
     localStorage.removeItem(sessionStorageKey)
   }
 
   await startSession()
+  activateFeedbackPrompts()
 }
 
 // ─── RESIZE, DRAG & MAXIMIZE LOGIC ────────────────────────────────────
@@ -655,7 +766,7 @@ const toggleMaximize = () => {
 const pushBotWelcome = () => {
   messages.value.push({
     sender: 'bot',
-    text: `Hi! I'm **LSU Animo Chat AI**, La Salle University's virtual assistant.\n\nWhat would you like to know about LSU today? You can ask about admissions, enrollment, tuition, scholarships, or campus services.\n\nType your question to get started. I'm here to help!`,
+    text: `Hi! I'm **AInimo**, La Salle University's AI assistant.\n\nWhat would you like to know about LSU today? You can ask about admissions, enrollment, tuition, scholarships, or campus services.\n\nType your question to get started. You can also rate the website or share a suggestion through Website feedback.`,
     source: 'greeting',
     time: now(),
   })
@@ -671,6 +782,8 @@ const startSession = async () => {
       })
       if (res?.session_id) {
         sessionId.value = res.session_id
+        questionCount.value = 0
+        if (feedbackPromptShown.value) rememberFeedbackPrompt()
         if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
       }
     } catch {}
@@ -690,6 +803,11 @@ const startSession = async () => {
 const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text || isSending.value) return
+  if (/^(?:website feedback|rate (?:the )?website|website (?:survey|rating)|feedback survey)[.!?]*$/i.test(text)) {
+    inputText.value = ''
+    openFeedback()
+    return
+  }
   isSending.value = true
   historyRevision++
   inputText.value = ''
@@ -701,6 +819,7 @@ const sendMessage = async () => {
   await nextTick()
   scrollToBottom()
 
+  let replyReceived = false
   try {
     if (sessionStartPromise) await sessionStartPromise
     const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/send/`, {
@@ -712,6 +831,7 @@ const sendMessage = async () => {
     })
     if (res.session_id) {
       sessionId.value = res.session_id
+      if (feedbackPromptShown.value) rememberFeedbackPrompt()
       if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
       startPolling()
     }
@@ -725,7 +845,9 @@ const sendMessage = async () => {
       source: res.source || '',
       sources: officialSources(res.sources),
     })
-    if (!isOpen.value || isMinimized.value) unread.value++
+    questionCount.value++
+    replyReceived = true
+    if (!isOpen.value || isMinimized.value || showFeedback.value) unread.value++
   } catch {
     const tIdx = messages.value.findIndex(m => m.id === typingId)
     if (tIdx !== -1) messages.value.splice(tIdx, 1)
@@ -738,6 +860,8 @@ const sendMessage = async () => {
     isSending.value = false
     await nextTick()
     scrollToBottom()
+    recordChatActivity()
+    if (replyReceived) maybePromptFeedback('questions')
   }
 }
 
@@ -756,7 +880,7 @@ const scrollToBottom = () => {
 const sourceLabel = (src) => {
   if (!src) return null
   if (src === 'ai_unavailable') return { icon: 'fa fa-triangle-exclamation', text: 'AI temporarily unavailable', cls: 'text-amber-700 border-amber-200 bg-amber-50' }
-  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'Animo AI', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'AInimo', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'conversation_fallback') return { icon: 'fa fa-book-open', text: 'Reference answer', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'communication_policy') return { icon: 'fa fa-comments', text: 'Lasallian Reminder', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
@@ -806,7 +930,10 @@ const renderText = (text) => {
 
 onUnmounted(() => {
   stopPolling()
+  stopFeedbackIdleTimer()
   if (process.client) {
+    for (const event of feedbackActivityEvents) document.removeEventListener(event, recordChatActivity, true)
+    document.removeEventListener('visibilitychange', onFeedbackVisibilityChange)
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', onPointerUp)
     window.removeEventListener('pointercancel', onPointerUp)
@@ -895,7 +1022,7 @@ onUnmounted(() => {
             <div v-if="fabIsNearTop" class="w-2 h-2 bg-slate-900 rotate-45 mx-auto -mb-1"></div>
             <div class="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap shadow-lg flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Drag to move
+              AInimo
             </div>
             <div v-if="!fabIsNearTop" class="w-2 h-2 bg-slate-900 rotate-45 mx-auto -mt-1"></div>
           </div>
@@ -907,12 +1034,12 @@ onUnmounted(() => {
               'relative w-[80px] h-[80px] lg:w-[120px] lg:h-[120px] rounded-full border-[5px] border-green-700 flex items-center justify-center shadow-[0_8px_30px_rgba(5,150,105,0.55)] hover:scale-105 active:scale-95 transition-transform duration-200 overflow-hidden animo-sheen-wrap',
               isDraggingFab ? 'cursor-grabbing scale-105' : 'cursor-grab'
             ]"
-            aria-label="Open LSU Animo AI (drag to move)"
+            aria-label="Open AInimo (drag to move)"
             @click="onFabClick"
           >
             <img
               :src="agentGender ? agentAvatar : FEMALE_AGENT"
-              alt="LSU Animo AI Agent"
+              alt="AInimo AI agent"
               draggable="false"
               class="w-full h-full object-cover pointer-events-none select-none"
             />
@@ -925,10 +1052,10 @@ onUnmounted(() => {
             {{ unreadLabel }}
           </span>
 
-          <!-- "Click me" label — hidden on small screens to save space -->
+          <!-- Drag hint — hidden on small screens to save space -->
           <div class="mt-1.5 hidden sm:flex justify-center pointer-events-none">
-            <span class="bg-emerald-700 text-white text-[9px] font-black uppercase tracking-wide px-2 py-0.5 rounded-full shadow-md animate-pulse">
-              Click me
+            <span class="bg-emerald-700 text-white text-[9px] font-black tracking-wide px-2 py-0.5 rounded-full shadow-md animate-pulse">
+              Drag Me
             </span>
           </div>
         </div>
@@ -1014,8 +1141,8 @@ onUnmounted(() => {
             </div>
 
             <div class="min-w-0">
-              <div class="text-white text-sm font-black leading-tight text-left flex items-center gap-1.5 sm:-ml-7">
-                <span class="truncate">Animo Chat</span>
+              <div class="text-white text-xl sm:text-3xl font-black leading-none text-left flex items-center gap-1.5 sm:-ml-7">
+                <span class="inline-flex items-center gap-0.5 tracking-tight" aria-label="AInimo"><span class="rounded bg-amber-200 px-1 py-0.5 text-[1em] font-black leading-none text-emerald-950 shadow-sm">AI</span><span class="font-black">nimo</span></span>
                 <span v-if="isFetching" class="w-1.5 h-1.5 rounded-full bg-emerald-200 animate-ping flex-shrink-0" title="Syncing"></span>
               </div>
             </div>
@@ -1037,7 +1164,7 @@ onUnmounted(() => {
               type="button"
               class="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white border-0 cursor-pointer flex items-center justify-center text-xs transition-colors"
               title="Switch AI Agent"
-              @click="showAgentPick = true"
+              @click="showAgentPick = true; openChatView()"
             >
               <i class="fa fa-user-astronaut"></i>
             </button>
@@ -1075,7 +1202,7 @@ onUnmounted(() => {
               <span>Privacy disclaimer</span>
             </div>
             <p class="mt-0.5 mb-0 text-[10px] leading-none">
-              Please <strong class="font-semibold">do not share bank account details or sensitive information here.</strong> Use the responsible office's official email and state the purpose of your request.
+              Please <strong class="font-semibold">do not share sensitive or personal information</strong> (e.g Name, ID Number, Address, Email, Bank Accounts, etc.)
             </p>
           </aside>
         </div>
@@ -1083,8 +1210,20 @@ onUnmounted(() => {
         <!-- ── BODY (hidden when minimized) ───────────────────────── -->
         <template v-if="!isMinimized">
 
+          <div class="flex flex-shrink-0 items-center gap-1 border-b border-slate-100 bg-white px-3 py-1.5" aria-label="AInimo sections">
+            <button type="button" :aria-pressed="!showFeedback" :class="['flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors', !showFeedback ? 'bg-emerald-100 text-emerald-900' : 'text-slate-500 hover:bg-slate-50']" @click="openChatView">
+              <i class="fa fa-comments" aria-hidden="true"></i> Chat
+              <span v-if="showFeedback && unread > 0" class="rounded-full bg-emerald-700 px-1.5 text-[10px] text-white">{{ unreadLabel }}</span>
+            </button>
+            <button ref="feedbackTabRef" type="button" :aria-pressed="showFeedback" :class="['flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors', showFeedback ? 'bg-emerald-100 text-emerald-900' : 'text-slate-500 hover:bg-slate-50']" @click="openFeedback">
+              <i class="fa fa-star" aria-hidden="true"></i> Website feedback
+            </button>
+          </div>
+
+          <UniversityFeedbackWidget v-if="showFeedback" v-model:draft="feedbackDraft" @close="openChatView" />
+
           <!-- AGENT PICKER ─────────────────────────────────────────────── -->
-          <div v-if="showAgentPick" class="flex flex-col items-center gap-4 px-5 py-8 flex-1 bg-white overflow-y-auto text-center">
+          <div v-else-if="showAgentPick" class="flex flex-col items-center gap-4 px-5 py-8 flex-1 bg-white overflow-y-auto text-center">
             <div class="text-base font-black text-slate-800">Choose Your Preferred AI Agent</div>
            
 
@@ -1121,7 +1260,7 @@ onUnmounted(() => {
 
           <!-- CHAT MESSAGES ────────────────────────────────────────── -->
           <div
-            v-if="!showAgentPick"
+            v-if="!showAgentPick && !showFeedback"
             ref="chatBodyRef"
             class="flex-1 overflow-y-auto px-3.5 py-3 flex flex-col gap-2.5 bg-slate-50/70 scroll-smooth min-h-[280px]"
             style="scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;"
@@ -1213,7 +1352,7 @@ onUnmounted(() => {
             leave-active-class="transition duration-150 ease-in"
             leave-to-class="opacity-0 translate-y-2"
           >
-            <div v-if="showMenu && !showAgentPick" class="flex-shrink-0 border-t border-emerald-500/30 bg-white shadow-[0_-8px_24px_rgba(0,0,0,.08)]">
+            <div v-if="showMenu && !showAgentPick && !showFeedback" class="flex-shrink-0 border-t border-emerald-500/30 bg-white shadow-[0_-8px_24px_rgba(0,0,0,.08)]">
               <!-- Panel header -->
               <div class="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-emerald-100">
                 <img :src="LSU_SEAL" alt="LSU" class="w-6 h-6 object-contain flex-shrink-0" />
@@ -1231,6 +1370,10 @@ onUnmounted(() => {
               </div>
               <!-- Menu items -->
               <div class="flex flex-col max-h-[190px] overflow-y-auto" style="scrollbar-width:thin;">
+                <button type="button" class="flex w-full items-center justify-between border-0 border-b border-slate-100 bg-transparent px-4 py-2.5 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-50" @click="openFeedback">
+                  <span class="flex items-center gap-2"><i class="fa fa-star" aria-hidden="true"></i> Website feedback</span>
+                  <i class="fa fa-chevron-right text-[10px]" aria-hidden="true"></i>
+                </button>
                 <!-- Reset Chat from menu -->
                 <button
                   type="button"
@@ -1260,7 +1403,7 @@ onUnmounted(() => {
           </Transition>
 
           <!-- ── INPUT ROW ─────────────────────────────────────────── -->
-          <div v-if="!showAgentPick" class="flex items-end border-t border-slate-200 bg-white flex-shrink-0 relative">
+          <div v-if="!showAgentPick && !showFeedback" class="flex items-end border-t border-slate-200 bg-white flex-shrink-0 relative">
             <!-- Main menu toggle button -->
             <button
               type="button"
@@ -1328,7 +1471,7 @@ onUnmounted(() => {
               </div>
               <div class="text-sm font-black text-slate-800">Start New Conversation?</div>
               <p class="text-xs text-slate-500 mt-1.5 mb-4 leading-relaxed">
-                This will clear your current conversation history and start a fresh session with LSU Animo AI.
+                This will clear your current conversation history and start a fresh session with AInimo.
               </p>
               <div class="flex gap-2">
                 <button

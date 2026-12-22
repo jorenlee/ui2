@@ -1,476 +1,140 @@
-<template>
-  <div>
-    <!-- Toaster Notification -->
-    <transition name="fade">
-      <div
-        v-if="toaster.show"
-        class="fixed top-1/2 right-4 z-[99999] px-6 py-4 rounded-lg shadow-2xl text-white font-medium flex items-center gap-3 max-w-md animate-slide-in text-xs"
-        :class="{
-          'bg-green-600': toaster.type === 'success',
-          'bg-red-600': toaster.type === 'error',
-          'bg-blue-600': toaster.type === 'info',
-          'bg-yellow-600': toaster.type === 'warning',
-        }"
-      >
-        <i
-          class="fa text-xl"
-          :class="{
-            'fa-check-circle': toaster.type === 'success',
-            'fa-exclamation-circle': toaster.type === 'error',
-            'fa-info-circle': toaster.type === 'info',
-            'fa-exclamation-triangle': toaster.type === 'warning',
-          }"
-        ></i>
-        <span>{{ toaster.message }}</span>
-      </div>
-    </transition>
-
-    <!-- Feedback Widget Button -->
-    <div class="fixed lg:bottom-20 bottom-20 lg:right-4 right-2 z-[9999]">
-      <div class="relative">
-        <!-- Pulsing Ring Animations (only show when attention animation is active) -->
-        <div v-if="showAttentionAnimation && !showWidget" class="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div class="absolute w-14 h-14 rounded-full bg-green-500 opacity-75 animate-pulse-ring"></div>
-          <div class="absolute w-14 h-14 rounded-full bg-green-500 opacity-50 animate-pulse-ring animation-delay-700"></div>
-          <div class="absolute w-14 h-14 rounded-full bg-green-400 opacity-30 animate-pulse-ring animation-delay-1400"></div>
-        </div>
-
-        <!-- Main Button -->
-        <button
-          v-if="!showWidget"
-          @click="openWidget"
-          class="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white w-14 h-14 rounded-full shadow-2xl flex items-center justify-center transition-all duration-300 hover:scale-105 relative"
-          :class="{ 'animate-attention-zoom': showAttentionAnimation }"
-        >
-          <i class="fa fa-comment-dots text-2xl" aria-hidden="true"></i>
-          <i
-            class="fa fa-thumbs-up absolute top-1 right-3 text-xs text-white rounded-full w-5 h-5 flex items-center justify-center"
-            aria-hidden="true"
-          ></i>
-        </button>
-      </div>
-    </div>
-
-    <!-- Feedback Widget Modal -->
-    <transition name="slide-up">
-      <div
-        v-if="showWidget"
-        class="fixed bottom-0 left-0 right-0 md:left-auto md:right-6 md:bottom-6 z-[9999] bg-white rounded-t-2xl md:rounded-2xl shadow-2xl lg:w-3/12 max-h-[90vh] overflow-y-auto border-t-2 md:border-2 border-green-600"
-      >
-        <!-- Header -->
-        <div
-          class="bg-gradient-to-r from-green-600 to-green-700 text-white px-4 py-1 flex justify-between items-center"
-        >
-          <div class="flex items-center gap-2">
-            <i class="fa fa-comment-dots text-lg"></i>
-            <h3 class="font-bold text-xs">Website Feedback</h3>
-          </div>
-          <button
-            @click="closeWidget"
-            class="text-white hover:text-gray-200 transition-colors p-1"
-          >
-            <i class="fa fa-times text-lg"></i>
-          </button>
-        </div>
-
-        <!-- Step 1: Experience Rating -->
-        <div v-if="currentStep === 1" class="px-6 py-2">
-          <h4 class="text-green-900 font-semibold text-center text-lg">
-            How's your experience?
-          </h4>
-
-          <div class="flex justify-center gap-8 mb-2">
-            <button
-              @click="selectExperience('ThumbsDown')"
-              class="flex flex-col items-center gap-2 px-12 py-2 rounded-xl transition-all duration-300 hover:scale-110 active:scale-95"
-              :class="
-                feedback.feedback_experience === 'ThumbsDown'
-                  ? 'bg-red-100 ring-2 ring-red-600'
-                  : 'hover:bg-gray-100'
-              "
-            >
-              <div class="text-4xl scale-x-[-1]">
-                <i class="fa fa-thumbs-down" aria-hidden="true"></i>
-              </div>
-            </button>
-
-            <button
-              @click="selectExperience('ThumbsUp')"
-              class="flex flex-col items-center gap-2 px-12 py-2 rounded-xl transition-all duration-300 hover:scale-110 active:scale-95"
-              :class="
-                feedback.feedback_experience === 'ThumbsUp'
-                  ? 'bg-green-100 ring-2 ring-green-600'
-                  : 'hover:bg-gray-100'
-              "
-            >
-              <div class="text-4xl">
-                <i class="fa fa-thumbs-up" aria-hidden="true"></i>
-              </div>
-            </button>
-          </div>
-
-          <!-- Suggestion Option -->
-          <button
-            @click="selectExperience('Suggestion')"
-            class="w-full py-1 px-4 rounded-lg border-2 transition-all duration-300 hover:scale-105 active:scale-95 text-base"
-            :class="
-              feedback.feedback_experience === 'Suggestion'
-                ? 'bg-yellow-100 border-yellow-600 text-yellow-800'
-                : 'border-gray-300 text-gray-700 hover:border-yellow-400'
-            "
-          >
-            <i class="fa fa-lightbulb mr-2"></i>
-            I have a suggestion
-          </button>
-        </div>
-
-        <!-- Step 2: Feedback Message -->
-        <div v-if="currentStep === 2" class="px-6 pb-4 pt-3">
-          <button
-            @click="currentStep = 1"
-            class="text-green-600 hover:text-green-700 mb-4 flex items-center gap-1 text-base"
-          >
-            <i class="fa fa-arrow-left"></i>
-            <span class="text-sm">Back</span>
-          </button>
-
-          <h4 class="text-gray-800 font-semibold text-sm">Tell us more</h4>
-
-          <!-- Name Input -->
-          <div class="mb-1">
-            <label class="text-left block text-[10px] text-gray-700">
-              Name <span class="text-red-500">*</span>
-            </label>
-            <input
-              v-model="feedback.name"
-              type="text"
-              placeholder="Your name"
-              class="w-full px-2 py-1 text-xs border border-gray-300 focus:ring-2 focus:ring-green-600 focus:border-transparent"
-              required
-            />
-          </div>
-
-          <!-- Email Input -->
-          <div class="mb-1">
-            <label class="text-left block text-[10px] text-gray-700">
-              Email <span class="text-red-500">*</span>
-            </label>
-            <input
-              v-model="feedback.email"
-              type="email"
-              placeholder="your.email@example.com"
-              class="w-full px-2 py-1 text-xs border border-gray-300 focus:ring-2 focus:ring-green-600 focus:border-transparent"
-              required
-            />
-          </div>
-
-          <!-- Message Textarea -->
-          <div class="mb-2">
-            <label class="text-left block text-[10px] text-gray-700">
-              Message <span class="text-red-500">*</span>
-            </label>
-            <textarea
-              v-model="feedback.feedback_message"
-              rows="4"
-              placeholder="Share your feedback or suggestion..."
-              class="w-full px-2 py-1 text-xs border border-gray-300 focus:ring-2 focus:ring-green-600 focus:border-transparent resize-none"
-              required
-            ></textarea>
-          </div>
-
-          <!-- Submit Button -->
-          <button
-            @click="submitFeedback"
-            :disabled="isSubmitting || !isFormValid"
-            class="w-full bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white py-2 px-4 rounded-lg font-semibold transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-95 text-xs"
-          >
-            <i class="fa" :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
-            <span>{{
-              isSubmitting ? "Submitting..." : "Submit Feedback"
-            }}</span>
-          </button>
-        </div>
-
-        <!-- Step 3: Thank You -->
-        <div v-if="currentStep === 3" class="p-6 text-center">
-          <div class="text-6xl mb-5">🏆</div>
-          <h4 class="text-gray-800 font-bold text-xl mb-3">Thank You!</h4>
-          <p class="text-gray-600 mb-6 text-base">
-            Your feedback has been submitted successfully. We appreciate your
-            input!
-          </p>
-          <button
-            @click="closeWidget"
-            class="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white py-3 px-6 rounded-lg font-semibold text-base transition-all duration-300 active:scale-95"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </transition>
-  </div>
-</template>
-
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
-const config = useRuntimeConfig();
-const endpoint = ref(config.public.apiUrl);
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 
-// Widget state
-const showWidget = ref(false);
-const currentStep = ref(1);
-const isSubmitting = ref(false);
+const props = defineProps({
+  draft: { type: Object, required: true },
+})
+const emit = defineEmits(['update:draft', 'close'])
+const endpoint = useRuntimeConfig().public.apiUrl.replace(/\/+$/, '')
+const storageKey = `ainimo_feedback_last_submission:${endpoint}`
+const cooldownDuration = 5 * 60 * 1000
+const choices = [
+  { value: 'ThumbsUp', label: 'Good', icon: 'fa-thumbs-up' },
+  { value: 'ThumbsDown', label: 'Needs work', icon: 'fa-thumbs-down' },
+  { value: 'Suggestion', label: 'Suggestion', icon: 'fa-lightbulb' },
+]
+const isSubmitting = ref(false)
+const submitted = ref(false)
+const errorMessage = ref('')
+const lastSubmissionTime = ref(0)
+const clockNow = ref(Date.now())
+let clockTimer = null
 
-// Attention animation state
-const showAttentionAnimation = ref(false);
-
-
-// Cooldown state (5 minutes = 300000 milliseconds)
-const COOLDOWN_DURATION = 5 * 60 * 1000; // 5 minutes
-const lastSubmissionTime = ref(null);
-const remainingCooldown = ref(0);
-
-// Feedback data
-const feedback = ref({
-  name: "",
-  email: "",
-  feedback_experience: "",
-  feedback_message: "",
-});
-
-// Toaster
-const toaster = ref({
-  show: false,
-  message: "",
-  type: "success",
-});
-
-const showToaster = (message, type = "success", duration = 4000) => {
-  toaster.value.message = message;
-  toaster.value.type = type;
-  toaster.value.show = true;
-
-  setTimeout(() => {
-    toaster.value.show = false;
-  }, duration);
-};
-
-// Computed
-const isFormValid = computed(() => {
-  return (
-    feedback.value.name.trim() !== "" &&
-    feedback.value.email.trim() !== "" &&
-    feedback.value.feedback_message.trim() !== ""
-  );
-});
-
-const isOnCooldown = computed(() => {
-  if (!lastSubmissionTime.value) return false;
-  const now = Date.now();
-  const timeSinceLastSubmission = now - lastSubmissionTime.value;
-  return timeSinceLastSubmission < COOLDOWN_DURATION;
-});
-
-const cooldownTimeRemaining = computed(() => {
-  if (!isOnCooldown.value) return 0;
-  const now = Date.now();
-  const timeSinceLastSubmission = now - lastSubmissionTime.value;
-  const remaining = COOLDOWN_DURATION - timeSinceLastSubmission;
-  return Math.ceil(remaining / 1000); // Return seconds
-});
-
+const selectedExperience = computed(() => props.draft.experience)
+const feedbackMessage = computed({
+  get: () => props.draft.message,
+  set: message => emit('update:draft', { ...props.draft, message }),
+})
+const canSubmit = computed(() => choices.some(choice => choice.value === selectedExperience.value) &&
+  feedbackMessage.value.trim().length <= 2000 &&
+  (selectedExperience.value !== 'Suggestion' || feedbackMessage.value.trim().length > 0))
+const remainingSeconds = computed(() => lastSubmissionTime.value
+  ? Math.max(0, Math.ceil((lastSubmissionTime.value + cooldownDuration - clockNow.value) / 1000)) : 0)
 const cooldownMessage = computed(() => {
-  const seconds = cooldownTimeRemaining.value;
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-
-  if (minutes > 0) {
-    return `Please wait ${minutes} minute${minutes > 1 ? 's' : ''} ${remainingSeconds} second${remainingSeconds !== 1 ? 's' : ''} before submitting again.`;
-  }
-  return `Please wait ${seconds} second${seconds !== 1 ? 's' : ''} before submitting again.`;
-});
-
-// Methods
-const openWidget = () => {
-  showWidget.value = true;
-  currentStep.value = 1;
-};
-
-const closeWidget = () => {
-  showWidget.value = false;
-  resetForm();
-};
+  const seconds = remainingSeconds.value
+  return `Please wait ${Math.floor(seconds / 60)}m ${seconds % 60}s before submitting another response.`
+})
 
 const selectExperience = (experience) => {
-  feedback.value.feedback_experience = experience;
-  currentStep.value = 2;
-};
-
-const resetForm = () => {
-  feedback.value = {
-    name: "",
-    email: "",
-    feedback_experience: "",
-    feedback_message: "",
-  };
-  currentStep.value = 1;
-};
+  if (isSubmitting.value || !choices.some(choice => choice.value === experience)) return
+  emit('update:draft', { ...props.draft, experience })
+  errorMessage.value = ''
+}
 
 const submitFeedback = async () => {
-  // Check if form is valid
-  if (!isFormValid.value) {
-    showToaster("Please fill in all required fields.", "error");
-    return;
+  if (isSubmitting.value || submitted.value) return
+  errorMessage.value = ''
+  clockNow.value = Date.now()
+  if (!canSubmit.value) {
+    errorMessage.value = 'Choose a rating, or select Suggestion and enter your comments.'
+    return
   }
-
-  // Check cooldown
-  if (isOnCooldown.value) {
-    showToaster(`⏱️ ${cooldownMessage.value}`, "warning", 5000);
-    return;
+  if (remainingSeconds.value > 0) {
+    errorMessage.value = cooldownMessage.value
+    return
   }
-
-  isSubmitting.value = true;
-
+  isSubmitting.value = true
   try {
-    const res = await $fetch(endpoint.value + "/api/cits/feedback/create/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: feedback.value,
-    });
-
-    if (res.status === "created") {
-      // Store the submission time
-      lastSubmissionTime.value = Date.now();
-
-      // Save to localStorage for persistence across page reloads
-      localStorage.setItem('feedbackLastSubmission', lastSubmissionTime.value.toString());
-
-      currentStep.value = 3;
-      showToaster("✅ Feedback submitted successfully!", "success");
-    } else if (res.status === "errors") {
-      console.error("Form errors:", res.errors);
-      showToaster("❌ Failed to submit feedback. Please try again.", "error");
-    }
-  } catch (err) {
-    console.error("Failed to submit feedback:", err);
-    showToaster("❌ Please input the correct fields.", "error");
+    const result = await $fetch(`${endpoint}/api/cits/feedback/create/`, {
+      method: 'POST', retry: 0,
+      body: {
+        feedback_experience: selectedExperience.value,
+        feedback_message: feedbackMessage.value.trim(),
+      },
+    })
+    if (result?.status !== 'created') throw new Error('Feedback was not saved')
+    lastSubmissionTime.value = Date.now()
+    clockNow.value = lastSubmissionTime.value
+    try { localStorage.setItem(storageKey, String(lastSubmissionTime.value)) } catch {}
+    submitted.value = true
+    emit('update:draft', { experience: '', message: '' })
+  } catch (error) {
+    const fieldError = error?.data?.errors?.feedback_message?.[0] ||
+      error?.data?.errors?.feedback_experience?.[0]
+    errorMessage.value = typeof fieldError === 'string'
+      ? fieldError : 'Your feedback could not be submitted. Please try again.'
   } finally {
-    isSubmitting.value = false;
+    isSubmitting.value = false
   }
-};
-
-let animationInterval = null;
-let animationTimeout = null;
+}
 
 onMounted(() => {
-  const savedTime = localStorage.getItem('feedbackLastSubmission');
-  if (savedTime) {
-    lastSubmissionTime.value = parseInt(savedTime, 10);
-  }
-
-  animationInterval = setInterval(() => {
-    if (!showWidget.value && !showAttentionAnimation.value) {
-      // Start pulse
-      showAttentionAnimation.value = true;
-
-      // Stop pulse after 10 seconds
-      animationTimeout = setTimeout(() => {
-        showAttentionAnimation.value = false;
-      }, 10000); // 10 seconds
-    }
-  }, 5000); // Trigger check every 5 seconds
-});
-
-onBeforeUnmount(() => {
-  clearInterval(animationInterval);
-  clearTimeout(animationTimeout);
-});
+  try {
+    const saved = Number(localStorage.getItem(storageKey))
+    if (Number.isFinite(saved) && saved > 0 && saved <= Date.now()) lastSubmissionTime.value = saved
+  } catch {}
+  clockNow.value = Date.now()
+  clockTimer = setInterval(() => { clockNow.value = Date.now() }, 1000)
+})
+onUnmounted(() => { if (clockTimer !== null) clearInterval(clockTimer) })
 </script>
 
-<style scoped>
-/* Fade transition for toaster */
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.3s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-
-/* Slide up transition for widget */
-.slide-up-enter-active,
-.slide-up-leave-active {
-  transition: all 0.3s ease;
-}
-
-.slide-up-enter-from {
-  transform: translateY(100%);
-  opacity: 0;
-}
-
-.slide-up-leave-to {
-  transform: translateY(100%);
-  opacity: 0;
-}
-
-/* Animation for slide in */
-@keyframes slide-in {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-.animate-slide-in {
-  animation: slide-in 0.3s ease-out;
-}
-
-/* Attention-grabbing animations */
-@keyframes pulse-ring {
-  0% {
-    transform: scale(1);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(2.5);
-    opacity: 0;
-  }
-}
-
-@keyframes attention-zoom {
-  0%, 100% {
-    transform: scale(1);
-  }
-  25% {
-    transform: scale(1.15);
-  }
-  50% {
-    transform: scale(1.05);
-  }
-  75% {
-    transform: scale(1.15);
-  }
-}
-
-.animate-pulse-ring {
-  animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.animation-delay-700 {
-  animation-delay: 0.7s;
-}
-
-.animation-delay-1400 {
-  animation-delay: 1.4s;
-}
-
-.animate-attention-zoom {
-  animation: attention-zoom 2s ease-in-out infinite;
-}
-</style>
+<template>
+  <section aria-label="Website feedback survey" class="flex-1 min-h-0 overflow-y-auto bg-white px-4 py-4 text-left">
+    <div v-if="submitted" class="flex min-h-[220px] flex-col items-center justify-center gap-3 px-3 py-6 text-center" role="status">
+      <span class="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700"><i class="fa fa-check" aria-hidden="true"></i></span>
+      <h3 class="m-0 text-base font-bold text-emerald-950">Thank you for your feedback!</h3>
+      <p class="m-0 text-xs leading-relaxed text-slate-600">Your response has been saved. You’re helping us improve the LSU website.</p>
+      <button type="button" class="mt-1 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800" @click="emit('close')">Back to AInimo</button>
+    </div>
+    <form v-else class="mx-auto w-full max-w-xl space-y-3" @submit.prevent="submitFeedback">
+      <div>
+        <h3 class="m-0 text-sm font-bold text-emerald-950">How’s your website experience?</h3>
+        <p class="mt-1 mb-0 text-xs leading-relaxed text-slate-600">Rate the LSU website or share an idea for improvement.</p>
+      </div>
+      <fieldset class="m-0 border-0 p-0">
+        <legend class="mb-2 text-xs font-semibold text-slate-700">Choose your response</legend>
+        <div class="grid grid-cols-3 gap-2">
+          <button v-for="choice in choices" :key="choice.value" type="button"
+            :aria-pressed="selectedExperience === choice.value" :disabled="isSubmitting"
+            :class="['flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-semibold transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500', selectedExperience === choice.value ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-400 hover:bg-emerald-50']"
+            @click="selectExperience(choice.value)">
+            <i :class="['fa', choice.icon, 'text-xl']" aria-hidden="true"></i>
+            <span>{{ choice.label }}</span>
+          </button>
+        </div>
+      </fieldset>
+      <div>
+        <label for="ainimo-feedback-message" class="mb-1 block text-xs font-semibold text-slate-700">{{ selectedExperience === 'Suggestion' ? 'Your suggestion' : 'Comments (optional)' }}</label>
+        <textarea id="ainimo-feedback-message" v-model="feedbackMessage" rows="4" maxlength="2000"
+          :required="selectedExperience === 'Suggestion'" :disabled="isSubmitting"
+          class="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+          placeholder="Tell us what worked or what we can improve. Please avoid personal information."></textarea>
+        <div class="mt-1 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+          <span><i class="fa fa-shield-halved mr-1" aria-hidden="true"></i>Anonymous feedback</span>
+          <span>{{ feedbackMessage.length }}/2000</span>
+        </div>
+      </div>
+      <p v-if="remainingSeconds > 0" class="m-0 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">{{ cooldownMessage }}</p>
+      <p v-if="errorMessage" class="m-0 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700" role="alert">{{ errorMessage }}</p>
+      <div class="flex items-center gap-2">
+        <button type="submit" :disabled="isSubmitting || !canSubmit || remainingSeconds > 0"
+          class="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">
+          <i :class="['fa', isSubmitting ? 'fa-spinner fa-spin' : 'fa-paper-plane']" aria-hidden="true"></i>
+          {{ isSubmitting ? 'Submitting…' : 'Submit feedback' }}
+        </button>
+        <button type="button" class="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50" @click="emit('close')">Back to chat</button>
+      </div>
+    </form>
+  </section>
+</template>

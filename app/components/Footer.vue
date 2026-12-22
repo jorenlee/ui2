@@ -67,7 +67,6 @@ const quickLinks = [
 <div>
     <footer class="w-full text-slate-100 font-sans relative justify-center text-center">
     <LSUAnimoAI />
-    <UniversityFeedbackWidget />
     <GoogleAdsense />
 
 

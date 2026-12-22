@@ -14,19 +14,315 @@ const compiled = compileScript(descriptor, { id: 'animo-chat-adk' }).content
 
 const SESSION_KEY = 'lsuanimoai_session:https://example.com';
 
-function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://example.com' } = {}) {
+function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://example.com', clock = null, page = { hidden: false } } = {}) {
   const scope = Vue.effectScope();
-  const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'process', 'localStorage',
+  const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'process', 'localStorage', 'setTimeout', 'clearTimeout', 'Date', 'document',
     `const { ref, computed, nextTick, onMounted, onUnmounted } = Vue;\n${compiled}`)(
     { ...Vue, onMounted() {}, onUnmounted() {} },
     () => ({ public: { apiUrl } }), fetch, { client }, {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key),
-    },
+    }, clock?.setTimeout || setTimeout, clock?.clearTimeout || clearTimeout, clock?.Date || Date, page,
   );
-  return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
+  const state = scope.run(() => component.setup({}, { expose() {} }));
+  return { state, dispose() { state.stopFeedbackIdleTimer(); state.stopPolling(); scope.stop(); } };
 }
+
+function feedbackClock() {
+  let now = Date.UTC(2026, 11, 22), nextId = 0;
+  const timers = new Map();
+  return {
+    Date: class extends Date {
+      constructor(...args) { if (args.length) super(...args); else super(now); }
+      static now() { return now; }
+    },
+    setTimeout(fn, delay) { const id = ++nextId; timers.set(id, { fn, at: now + delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    advance(duration) {
+      const target = now + duration;
+      while (true) {
+        const due = [...timers].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        now = due[1].at;
+        timers.delete(due[0]);
+        due[1].fn();
+      }
+      now = target;
+    },
+  };
+}
+
+function activeFeedbackChat(fetch = async () => ({ session_id: 'survey-chat', reply: 'A reply', source: 'conversation' }), options = {}) {
+  const clock = feedbackClock();
+  const subject = chat(fetch, { ...options, clock, client: true });
+  subject.state.isOpen.value = true;
+  subject.state.sessionId.value = 'survey-chat';
+  return { ...subject, clock };
+}
+
+test('two minutes of inactivity activates website feedback once per conversation', () => {
+  const storage = new Map();
+  const subject = activeFeedbackChat(undefined, { storage });
+  try {
+    const s = subject.state;
+    s.recordChatActivity();
+    subject.clock.advance(119999);
+    assert.equal(s.showFeedback.value, false);
+    subject.clock.advance(1);
+    assert.equal(s.showFeedback.value, true);
+    assert.equal(storage.get('ainimo_feedback_prompted:https://example.com'), 'survey-chat');
+    s.openChatView();
+    subject.clock.advance(600000);
+    assert.equal(s.showFeedback.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('user activity restarts the idle timer while history polling does not', async () => {
+  const subject = activeFeedbackChat(async () => ({ messages: [] }));
+  try {
+    const s = subject.state;
+    s.recordChatActivity();
+    subject.clock.advance(60000);
+    await s.fetchHistory();
+    subject.clock.advance(59000);
+    s.recordChatActivity();
+    subject.clock.advance(119999);
+    assert.equal(s.showFeedback.value, false);
+    subject.clock.advance(1);
+    assert.equal(s.showFeedback.value, true);
+  } finally { subject.dispose(); }
+});
+
+test('the eighth successful question opens feedback after its reply completes', async () => {
+  let calls = 0, finish;
+  const subject = activeFeedbackChat(async () => {
+    if (++calls === 8) return new Promise(resolve => { finish = resolve; });
+    return { session_id: 'survey-chat', reply: 'An answer', source: 'conversation' };
+  });
+  try {
+    const s = subject.state;
+    for (let index = 0; index < 7; index++) {
+      s.inputText.value = `Question ${index + 1}`;
+      await s.sendMessage();
+      assert.equal(s.showFeedback.value, false);
+    }
+    s.inputText.value = 'Question 8';
+    const pending = s.sendMessage();
+    await Vue.nextTick();
+    assert.equal(s.isSending.value, true);
+    assert.equal(s.showFeedback.value, false);
+    finish({ session_id: 'survey-chat', reply: 'Eighth answer', source: 'conversation' });
+    await pending;
+    assert.equal(s.questionCount.value, 8);
+    assert.equal(s.showFeedback.value, true);
+    assert.ok(s.messages.value.some(message => message.text === 'Eighth answer'));
+  } finally { subject.dispose(); }
+});
+
+test('failed sends do not count toward the eight-question trigger', async () => {
+  let calls = 0;
+  const subject = activeFeedbackChat(async () => {
+    if (++calls === 8) throw new Error('Network failure');
+    return { session_id: 'survey-chat', reply: 'An answer', source: 'conversation' };
+  });
+  try {
+    const s = subject.state;
+    for (let index = 0; index < 8; index++) {
+      s.inputText.value = `Question ${index + 1}`;
+      await s.sendMessage();
+    }
+    assert.equal(s.questionCount.value, 7);
+    assert.equal(s.showFeedback.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('drafts defer both feedback triggers until a later completed question', async () => {
+  let calls = 0, finish;
+  const subject = activeFeedbackChat(async () => {
+    if (++calls === 8) return new Promise(resolve => { finish = resolve; });
+    return { session_id: 'survey-chat', reply: 'An answer', source: 'conversation' };
+  });
+  try {
+    const s = subject.state;
+    for (let index = 0; index < 7; index++) {
+      s.inputText.value = `Question ${index + 1}`;
+      await s.sendMessage();
+    }
+    s.inputText.value = 'Question 8';
+    const pending = s.sendMessage();
+    await Vue.nextTick();
+    s.inputText.value = 'My next question draft';
+    finish({ session_id: 'survey-chat', reply: 'Eighth answer', source: 'conversation' });
+    await pending;
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, false);
+    assert.equal(s.inputText.value, 'My next question draft');
+    await s.sendMessage();
+    assert.equal(s.questionCount.value, 9);
+    assert.equal(s.showFeedback.value, true);
+  } finally { subject.dispose(); }
+});
+
+test('pending replies, dialogs, agent selection and minimization pause automatic feedback', () => {
+  for (const flag of ['isSending', 'isDeleting', 'showResetConfirm', 'showDeleteConfirm', 'showAgentPick', 'isMinimized']) {
+    const subject = activeFeedbackChat();
+    try {
+      const s = subject.state;
+      s.recordChatActivity();
+      s[flag].value = true;
+      subject.clock.advance(120000);
+      assert.equal(s.showFeedback.value, false, flag);
+      s[flag].value = false;
+      s.recordChatActivity();
+      subject.clock.advance(120000);
+      assert.equal(s.showFeedback.value, true, flag);
+    } finally { subject.dispose(); }
+  }
+});
+
+test('closing the chat and hidden pages never automatically open the widget', () => {
+  const page = { hidden: false };
+  const subject = activeFeedbackChat(undefined, { page });
+  try {
+    const s = subject.state;
+    s.recordChatActivity();
+    s.closeChat();
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, false);
+    assert.equal(s.isOpen.value, false);
+    s.isOpen.value = true;
+    s.recordChatActivity();
+    page.hidden = true;
+    s.onFeedbackVisibilityChange();
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, false);
+    page.hidden = false;
+    s.onFeedbackVisibilityChange();
+    subject.clock.advance(119999);
+    assert.equal(s.showFeedback.value, false);
+    subject.clock.advance(1);
+    assert.equal(s.showFeedback.value, true);
+  } finally { subject.dispose(); }
+});
+
+test('restored history contributes its questions without prompting while the widget is closed', async () => {
+  const messages = Array.from({ length: 8 }, (_, index) => [
+    { id: index * 2 + 1, sender: 'user', message: `Question ${index + 1}` },
+    { id: index * 2 + 2, sender: 'bot', message: 'An answer' },
+  ]).flat();
+  const clock = feedbackClock();
+  const subject = chat(async () => ({ messages }), { client: true, clock });
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'restored-survey-chat';
+    s.agentGender.value = 'female';
+    await s.fetchHistory();
+    assert.equal(s.questionCount.value, 8);
+    assert.equal(s.showFeedback.value, false);
+    await s.openChat();
+    assert.equal(s.showFeedback.value, true);
+  } finally { subject.dispose(); }
+});
+
+test('a previous manual or automatic feedback visit is remembered after a reload', () => {
+  const storage = new Map([['ainimo_feedback_prompted:https://example.com', 'survey-chat']]);
+  const subject = activeFeedbackChat(undefined, { storage });
+  try {
+    const s = subject.state;
+    s.questionCount.value = 8;
+    s.activateFeedbackPrompts();
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('recently submitted feedback suppresses automatic requests in another conversation', () => {
+  const storage = new Map([['ainimo_feedback_last_submission:https://example.com', String(Date.UTC(2026, 11, 22))]]);
+  const subject = activeFeedbackChat(undefined, { storage });
+  try {
+    const s = subject.state;
+    s.questionCount.value = 8;
+    s.activateFeedbackPrompts();
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('resetting a conversation resets question counting and permits one fresh prompt', async () => {
+  const subject = activeFeedbackChat(async () => ({ session_id: 'new-survey-chat' }));
+  try {
+    const s = subject.state;
+    s.questionCount.value = 8;
+    s.openFeedback();
+    s.openChatView();
+    await s.confirmResetChat();
+    assert.equal(s.questionCount.value, 0);
+    assert.equal(s.feedbackPromptShown.value, false);
+    subject.clock.advance(120000);
+    assert.equal(s.showFeedback.value, true);
+  } finally { subject.dispose(); }
+});
+
+test('website feedback navigation preserves both drafts and the conversation', async () => {
+  let calls = 0;
+  const subject = chat(async () => { calls++; });
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'saved-conversation';
+    s.messages.value = [{ sender: 'user', text: 'My previous question' }];
+    s.inputText.value = 'An unsent chat question';
+    s.feedbackDraft.value = { experience: 'Suggestion', message: 'A website suggestion' };
+    s.openFeedback();
+    assert.equal(s.showFeedback.value, true);
+    assert.equal(calls, 0);
+    s.toggleMin();
+    s.toggleMin();
+    s.openChatView();
+    assert.equal(s.showFeedback.value, false);
+    assert.equal(s.sessionId.value, 'saved-conversation');
+    assert.equal(s.messages.value[0].text, 'My previous question');
+    assert.equal(s.inputText.value, 'An unsent chat question');
+    assert.deepEqual(s.feedbackDraft.value, { experience: 'Suggestion', message: 'A website suggestion' });
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('explicit website feedback commands open the survey without calling the AI', async () => {
+  let calls = 0;
+  const subject = chat(async () => { calls++; });
+  try {
+    const s = subject.state;
+    for (const command of ['website feedback', 'Rate the website', 'feedback survey']) {
+      s.openChatView();
+      s.inputText.value = command;
+      await s.sendMessage();
+      assert.equal(s.showFeedback.value, true);
+      assert.equal(s.inputText.value, '');
+      assert.equal(s.isSending.value, false);
+    }
+    assert.equal(calls, 0);
+    assert.equal(s.messages.value.length, 0);
+  } finally { subject.dispose(); }
+});
+
+test('AI replies received while viewing feedback count as unread until returning to chat', async () => {
+  let finish;
+  const subject = chat(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    const s = subject.state;
+    s.isOpen.value = true;
+    s.inputText.value = 'Hello';
+    const sending = s.sendMessage();
+    await Vue.nextTick();
+    s.openFeedback();
+    finish({ session_id: 'feedback-conversation', reply: 'Hello from AInimo', source: 'conversation' });
+    await sending;
+    assert.equal(s.unread.value, 1);
+    s.openChatView();
+    assert.equal(s.unread.value, 0);
+    assert.ok(s.messages.value.some(message => message.text === 'Hello from AInimo'));
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
 
 test('choosing an agent starts and sends anonymously without a contact form', async () => {
   const calls = [];
@@ -278,7 +574,7 @@ test('document request Markdown links render with the exact URL and safe link la
 test('generated answers use the agent label and provider outages show an AI availability status', () => {
   const subject = chat(async () => ({}));
   try {
-    assert.equal(subject.state.sourceLabel('conversation').text, 'Animo AI');
+    assert.equal(subject.state.sourceLabel('conversation').text, 'AInimo');
     assert.equal(subject.state.sourceLabel('ai_unavailable').text, 'AI temporarily unavailable');
   } finally { subject.dispose(); }
 });

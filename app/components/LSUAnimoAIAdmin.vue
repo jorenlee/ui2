@@ -177,7 +177,7 @@ const buildSessionExportHtml = (rows) => {
       ol { margin: 0; padding-left: 24pt; }
       li { padding-left: 4pt; margin-bottom: 12pt; }
       .query { white-space: pre-wrap; overflow-wrap: anywhere; }
-    </style></head><body><header><h1>LSU Animo AI</h1>
+    </style></head><body><header><h1>AInimo</h1>
     <p>Questions and queries</p><p>${rows.length} conversations &middot; ${queryCount} queries</p>
     <p class="meta">Exported: ${exportEscape(generated)} (Asia/Manila)</p></header>${sections}</body></html>`
 }
@@ -1049,7 +1049,7 @@ const formatMessage = (message) => {
           <i class="fa fa-comments"></i>
         </div>
         <div>
-          <h1 class="ai-title">LSU Animo AI</h1>
+          <h1 class="ai-title" aria-label="AInimo"><span class="text-emerald-600">AI</span>nimo</h1>
           <p class="ai-subtitle">Conversational AI, knowledge base &amp; session analytics</p>
         </div>
       </div>
@@ -1254,7 +1254,7 @@ const formatMessage = (message) => {
                   </template>
                   <i v-else :class="['fa', senderIcon(msg.sender)]"></i>
                   <div class="det-sender-identity">
-                    <span :class="senderColor(msg.sender)">{{ msg.sender === 'human' ? staffDisplayName(msg) : ({ user: 'Visitor', bot: 'Animo Chat AI' }[msg.sender] || 'Participant') }}</span>
+                    <span :class="senderColor(msg.sender)">{{ msg.sender === 'human' ? staffDisplayName(msg) : ({ user: 'Visitor', bot: 'AInimo' }[msg.sender] || 'Participant') }}</span>
                     <span v-if="msg.sender === 'human' && msg.staff_name" class="det-staff-role">LSU Tech Support</span>
                   </div>
                   <span class="det-msg-kind">{{ { user: 'Question', bot: 'AI response', human: 'Support reply' }[msg.sender] || 'Message' }}</span>
@@ -1311,7 +1311,7 @@ const formatMessage = (message) => {
                 class="detail-reply-input"
                 placeholder="Write a reply to the visitor..."
                 :disabled="replying || workflowSaving"
-                aria-label="Reply as LSU Animo Chat AI"
+                aria-label="Reply as AInimo"
                 @keydown.enter.exact.prevent="sendAdminReply"
               />
               <button

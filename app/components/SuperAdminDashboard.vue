@@ -77,7 +77,7 @@ const openGroups = ref([
   "Juris Doctor Examinee",
   "My Animo Run",
   "PSA Data",
-  "LSU Animo AI",
+  "AInimo",
   "Educational Technology Center"
 ]);
 
@@ -656,11 +656,11 @@ const subMenuList = [
     ],
   },
   {
-    group: "LSU Animo AI",
+    group: "AInimo",
     allowedRole: "Super Admin",
     items: [
       {
-        label: "Chat Sessions & FAQs",
+        label: "AInimo & Knowledge Base",
         icon: "fa-comments",
         type: "button",
         view: "ViewLSUAnimoAI",
