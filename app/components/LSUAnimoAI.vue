@@ -6,7 +6,8 @@ const FEMALE_AGENT = 'https://lsu-media-styles.sgp1.digitaloceanspaces.com/AIAge
 const MALE_AGENT   = 'https://lsu-media-styles.sgp1.digitaloceanspaces.com/AIAgent/MaleAgentProfile.jpg'
 
 const config = useRuntimeConfig()
-const endpoint = config.public.apiUrl
+const endpoint = config.public.apiUrl.replace(/\/+$/, '')
+const sessionStorageKey = `lsuanimoai_session:${endpoint}`
 
 // ─── STATE ────────────────────────────────────────────────────────────
 const isOpen      = ref(false)
@@ -179,6 +180,7 @@ const visitorEmail = ref('')
 const nameStep     = ref(false)
 
 let pollTimer = null
+let historyRevision = 0
 
 // ─── QUICK REPLIES ────────────────────────────────────────────────────
 const quickReplies = [
@@ -213,11 +215,31 @@ const now = () =>
 // ─── REAL-TIME FETCH / HISTORY ─────────────────────────────────────────
 const publicSenderLabel = (msg) => msg.sender === 'human' ? 'Tech Support' : 'AI'
 
+const clearMissingSession = () => {
+  stopPolling()
+  sessionId.value = ''
+  messages.value = []
+  unread.value = 0
+  nameStep.value = true
+  if (process.client) localStorage.removeItem(sessionStorageKey)
+}
+
 const fetchHistory = async (silent = false) => {
   if (!sessionId.value || isFetching.value) return
+  const requestedSessionId = sessionId.value
+  const requestedRevision = historyRevision
+  const isCurrentRequest = () => sessionId.value === requestedSessionId &&
+    historyRevision === requestedRevision && !isSending.value && !isDeleting.value
   isFetching.value = true
   try {
-    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/${sessionId.value}/history/`)
+    const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/${encodeURIComponent(requestedSessionId)}/history/`, {
+      query: { allow_missing: '1' },
+    })
+    if (!isCurrentRequest()) return
+    if (res?.session_exists === false) {
+      clearMissingSession()
+      return
+    }
     if (res) {
       if (res.visitor_name && !visitorName.value) visitorName.value = res.visitor_name
       if (res.visitor_email && !visitorEmail.value) visitorEmail.value = res.visitor_email
@@ -260,12 +282,8 @@ const fetchHistory = async (silent = false) => {
       }
     }
   } catch (err) {
-    if (err?.status === 404 || err?.statusCode === 404 || err?.response?.status === 404) {
-      sessionId.value = ''
-      if (process.client) localStorage.removeItem('lsuanimoai_session')
-      if (messages.value.length === 0) {
-        nameStep.value = true
-      }
+    if (isCurrentRequest() && (err?.status === 404 || err?.statusCode === 404 || err?.response?.status === 404)) {
+      clearMissingSession()
     }
   } finally {
     isFetching.value = false
@@ -274,6 +292,7 @@ const fetchHistory = async (silent = false) => {
 
 const startPolling = () => {
   stopPolling()
+  if (!sessionId.value) return
   pollTimer = setInterval(() => {
     if (sessionId.value && !isSending.value && !isDeleting.value) {
       fetchHistory(true)
@@ -288,21 +307,25 @@ const stopPolling = () => {
   }
 }
 
+const restoreSavedSession = async () => {
+  if (!process.client) return
+  const saved = localStorage.getItem(sessionStorageKey)
+  if (!saved) return
+  sessionId.value = saved
+  await fetchHistory()
+  startPolling()
+}
+
 // ─── INIT & CLEANUP ───────────────────────────────────────────────────
 onMounted(async () => {
   setTimeout(() => { showIntro.value = true }, 3000)
   setTimeout(() => { showIntro.value = false }, 16000)
   if (process.client) {
-    const saved = localStorage.getItem('lsuanimoai_session')
     const savedGender = localStorage.getItem('lsuanimoai_agent_gender')
     if (savedGender) agentGender.value = savedGender
     else showAgentPick.value = false // will show on first open
 
-    if (saved) {
-      sessionId.value = saved
-      await fetchHistory()
-      startPolling()
-    }
+    await restoreSavedSession()
     const savedW = parseInt(localStorage.getItem('lsuanimoai_box_w') || '0', 10)
     const savedH = parseInt(localStorage.getItem('lsuanimoai_box_h') || '0', 10)
     if (savedW >= 320 && savedW <= 1200) chatWidth.value = savedW
@@ -452,7 +475,7 @@ const confirmDeleteChat = async () => {
   visitorEmail.value = ''
 
   if (process.client) {
-    localStorage.removeItem('lsuanimoai_session')
+    localStorage.removeItem(sessionStorageKey)
   }
 
   // Start fresh — go back to name step
@@ -472,7 +495,7 @@ const confirmResetChat = async () => {
   sessionId.value = ''
 
   if (process.client) {
-    localStorage.removeItem('lsuanimoai_session')
+    localStorage.removeItem(sessionStorageKey)
   }
 
   try {
@@ -486,12 +509,10 @@ const confirmResetChat = async () => {
     if (res?.session_id) {
       sessionId.value = res.session_id
       if (process.client) {
-        localStorage.setItem('lsuanimoai_session', res.session_id)
+        localStorage.setItem(sessionStorageKey, res.session_id)
       }
     }
-  } catch {
-    sessionId.value = `local_${Date.now()}`
-  }
+  } catch {}
 
   pushBotWelcome()
   startPolling()
@@ -728,10 +749,8 @@ const startSession = async () => {
       },
     })
     sessionId.value = res.session_id
-    if (process.client) localStorage.setItem('lsuanimoai_session', res.session_id)
-  } catch {
-    if (!sessionId.value) sessionId.value = `local_${Date.now()}`
-  }
+    if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
+  } catch {}
   if (!isUpdating && messages.value.length === 0) {
     pushBotWelcome()
   }
@@ -745,10 +764,8 @@ const skipNameStep = async () => {
   try {
     const res = await $fetch(`${endpoint}/api/lsuanimoaichat/chat/start/`, { method: 'POST', body: {} })
     sessionId.value = res.session_id
-    if (process.client) localStorage.setItem('lsuanimoai_session', res.session_id)
-  } catch {
-    sessionId.value = `local_${Date.now()}`
-  }
+    if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
+  } catch {}
   pushBotWelcome()
   startPolling()
   await nextTick()
@@ -760,6 +777,7 @@ const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text || isSending.value) return
   isSending.value = true
+  historyRevision++
   inputText.value = ''
   showMenu.value = false
 
@@ -781,7 +799,8 @@ const sendMessage = async () => {
     })
     if (res.session_id) {
       sessionId.value = res.session_id
-      if (process.client) localStorage.setItem('lsuanimoai_session', res.session_id)
+      if (process.client) localStorage.setItem(sessionStorageKey, res.session_id)
+      startPolling()
     }
     const tIdx = messages.value.findIndex(m => m.id === typingId)
     if (tIdx !== -1) messages.value.splice(tIdx, 1)

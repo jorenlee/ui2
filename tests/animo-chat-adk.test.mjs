@@ -12,15 +12,170 @@ const { descriptor, errors } = parse(readFileSync(filename, 'utf8'));
 const compiled = compileScript(descriptor, { id: 'animo-chat-adk' }).content
   .replace(/^import .* from ['"]vue['"];?\r?$/gm, '').replace('export default', 'return');
 
-function chat(fetch) {
+const SESSION_KEY = 'lsuanimoai_session:https://example.com';
+
+function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://example.com' } = {}) {
   const scope = Vue.effectScope();
-  const component = new Function('Vue', 'useRuntimeConfig', '$fetch',
+  const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'process', 'localStorage',
     `const { ref, computed, nextTick, onMounted, onUnmounted } = Vue;\n${compiled}`)(
     { ...Vue, onMounted() {}, onUnmounted() {} },
-    () => ({ public: { apiUrl: 'https://example.com' } }), fetch,
+    () => ({ public: { apiUrl } }), fetch, { client }, {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
   );
   return { state: scope.run(() => component.setup({}, { expose() {} })), dispose: () => scope.stop() };
 }
+
+test('restoring sessions keeps localhost, production and API prefixes separate', async () => {
+  const backends = ['http://localhost:8000', 'https://api.example/production', 'https://api.example/staging'];
+  const storage = new Map([
+    ['lsuanimoai_session', 'unscoped-local-session'],
+    ...backends.map((backend, index) => [`lsuanimoai_session:${backend}`, `backend-${index}`]),
+  ]);
+  for (const [index, apiUrl] of backends.entries()) {
+    const requests = [];
+    const subject = chat(async url => {
+      requests.push(url);
+      return { session_id: `backend-${index}`, messages: [] };
+    }, { apiUrl: `${apiUrl}/`, client: true, storage });
+    try {
+      await subject.state.restoreSavedSession();
+      assert.equal(subject.state.sessionId.value, `backend-${index}`);
+      assert.deepEqual(requests, [`${apiUrl}/api/lsuanimoaichat/chat/backend-${index}/history/`]);
+      subject.state.clearMissingSession();
+      assert.equal(storage.has(`lsuanimoai_session:${apiUrl}`), false);
+      assert.equal(storage.get('lsuanimoai_session'), 'unscoped-local-session');
+    } finally { subject.state.stopPolling(); subject.dispose(); }
+  }
+});
+
+test('a legacy or other-backend session is never requested from the selected API', async () => {
+  const storage = new Map([
+    ['lsuanimoai_session', '7dac626353524d53a024cf3be873d6bd'],
+    ['lsuanimoai_session:http://localhost:8000', 'local-only-chat'],
+  ]);
+  let calls = 0;
+  const subject = chat(async () => { calls++; }, {
+    apiUrl: 'https://apipdp.lsu.edu.ph/buang_ka_eyy', client: true, storage,
+  });
+  try {
+    await subject.state.restoreSavedSession();
+    assert.equal(subject.state.sessionId.value, '');
+    assert.equal(calls, 0);
+    assert.equal(storage.get('lsuanimoai_session:http://localhost:8000'), 'local-only-chat');
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('missing saved history clears the expired session and preserves the visitor draft', async () => {
+  const storage = new Map([[SESSION_KEY, 'deleted-chat']]);
+  let calls = 0;
+  const subject = chat(async (url, options) => {
+    calls++;
+    assert.ok(url.endsWith('/chat/deleted-chat/history/'));
+    assert.deepEqual(options.query, { allow_missing: '1' });
+    return { session_exists: false, session_id: null, messages: [] };
+  }, { client: true, storage });
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'deleted-chat';
+    s.messages.value = [{ sender: 'bot', text: 'Deleted conversation' }];
+    s.inputText.value = 'My unsent question';
+    s.visitorName.value = 'Mia';
+    s.unread.value = 2;
+    s.startPolling();
+    await s.fetchHistory();
+    await s.fetchHistory();
+    assert.equal(calls, 1);
+    assert.equal(s.sessionId.value, '');
+    assert.equal(storage.has(SESSION_KEY), false);
+    assert.equal(s.messages.value.length, 0);
+    assert.equal(s.unread.value, 0);
+    assert.equal(s.nameStep.value, true);
+    assert.equal(s.inputText.value, 'My unsent question');
+    assert.equal(s.visitorName.value, 'Mia');
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('older APIs returning 404 recover while temporary failures preserve the session', async () => {
+  for (const status of [404, 500, 503]) {
+    const storage = new Map([[SESSION_KEY, 'saved-chat']]);
+    const subject = chat(async () => { throw { response: { status } }; }, { client: true, storage });
+    try {
+      const s = subject.state;
+      s.sessionId.value = 'saved-chat';
+      s.messages.value = [{ sender: 'bot', text: 'Existing conversation' }];
+      await s.fetchHistory();
+      assert.equal(s.sessionId.value, status === 404 ? '' : 'saved-chat');
+      assert.equal(s.messages.value.length, status === 404 ? 0 : 1);
+      assert.equal(storage.has(SESSION_KEY), status !== 404);
+    } finally { subject.dispose(); }
+  }
+});
+
+test('a delayed history response cannot erase a different session', async () => {
+  for (const response of [{ session_exists: false }, { messages: [{ id: 1, sender: 'bot', message: 'Old answer' }] }, 404]) {
+    let finish;
+    const subject = chat(() => new Promise((resolve, reject) => {
+      finish = () => response === 404 ? reject({ statusCode: 404 }) : resolve(response);
+    }));
+    try {
+      const s = subject.state;
+      s.sessionId.value = 'old-chat';
+      const pending = s.fetchHistory();
+      s.sessionId.value = 'new-chat';
+      s.messages.value = [{ sender: 'bot', text: 'New answer' }];
+      finish();
+      await pending;
+      assert.equal(s.sessionId.value, 'new-chat');
+      assert.equal(s.messages.value[0].text, 'New answer');
+    } finally { subject.dispose(); }
+  }
+});
+
+test('a history request started before a successful send cannot clear the active chat', async () => {
+  let finishHistory;
+  const subject = chat(async url => {
+    if (url.endsWith('/history/')) return new Promise(resolve => { finishHistory = resolve; });
+    return { session_id: 'active-chat', reply: 'New reply', source: 'conversation' };
+  });
+  try {
+    const s = subject.state;
+    s.sessionId.value = 'active-chat';
+    const pending = s.fetchHistory();
+    s.inputText.value = 'Hello';
+    await s.sendMessage();
+    finishHistory({ session_exists: false, messages: [] });
+    await pending;
+    assert.equal(s.sessionId.value, 'active-chat');
+    assert.ok(s.messages.value.some(message => message.text === 'New reply'));
+    assert.equal(s.nameStep.value, false);
+  } finally { subject.state.stopPolling(); subject.dispose(); }
+});
+
+test('failed session starts keep no fabricated ID and the next send establishes a real session', async () => {
+  for (const action of ['startSession', 'skipNameStep', 'confirmResetChat']) {
+    const storage = new Map();
+    const subject = chat(async (url, options) => {
+      if (url.endsWith('/start/')) throw new Error('Temporary connection failure');
+      assert.ok(url.endsWith('/send/'));
+      assert.equal(options.body.session_id, '');
+      return { session_id: 'server-session', reply: 'Hello', source: 'conversation' };
+    }, { client: true, storage });
+    try {
+      const s = subject.state;
+      await s[action]();
+      assert.equal(s.sessionId.value, '');
+      assert.equal(storage.has(SESSION_KEY), false);
+      await s.fetchHistory();
+      s.inputText.value = 'Hello';
+      await s.sendMessage();
+      assert.equal(s.sessionId.value, 'server-session');
+      assert.equal(storage.get(SESSION_KEY), 'server-session');
+    } finally { subject.state.stopPolling(); subject.dispose(); }
+  }
+});
 
 test('sending locks immediately so rapid submissions cannot create duplicate requests', async () => {
   let calls = 0;
@@ -42,7 +197,7 @@ test('sending locks immediately so rapid submissions cannot create duplicate req
     assert.equal(s.isSending.value, false);
     assert.equal(s.messages.value.filter(message => message.sender === 'user').length, 1);
     assert.equal(s.messages.value.some(message => message.typing), false);
-  } finally { subject.dispose(); }
+  } finally { subject.state.stopPolling(); subject.dispose(); }
 });
 
 test('document request Markdown links render with the exact URL and safe link labels', () => {
