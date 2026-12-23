@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
-import moment from "moment";
 
 defineOptions({ inheritAttrs: false });
 
@@ -10,10 +9,15 @@ const showSearchModal = ref(false);
 const searchQuery = ref("");
 const searchResults = ref([]);
 const searchLoading = ref(false);
-const allContent = ref([]);
+const searchReply = ref("");
+const searchSources = ref([]);
+const searchHistory = ref([]);
+const searchError = ref("");
+const submittedQuery = ref("");
+let searchController = null;
+let searchRevision = 0;
 const openMobile = ref(null);
 const activeTab = ref("all"); // 'all' | 'academics' | 'news'
-let searchTimeout = null;
 
 const config = useRuntimeConfig();
 const endpoint = ref(config.public.apiUrl);
@@ -34,41 +38,46 @@ const handleScroll = () => {
 const openSearchModal = () => {
   showSearchModal.value = true;
   document.body.style.overflow = "hidden";
-  loadContent();
 };
 
-const closeSearchModal = () => {
-  showSearchModal.value = false;
-  searchQuery.value = "";
+const cancelSearch = () => {
+  searchRevision++;
+  searchController?.abort();
+  searchController = null;
+  searchLoading.value = false;
+};
+
+const handleSearchInput = () => {
+  cancelSearch();
   searchResults.value = [];
-  activeTab.value = "all";
-  document.body.style.overflow = "auto";
+  searchReply.value = "";
+  searchSources.value = [];
+  searchError.value = "";
+  submittedQuery.value = "";
 };
 
 const clearSearch = () => {
   searchQuery.value = "";
-  searchResults.value = [];
+  handleSearchInput();
+  searchHistory.value = [];
+  activeTab.value = "all";
+};
+
+const closeSearchModal = () => {
+  showSearchModal.value = false;
+  clearSearch();
+  document.body.style.overflow = "auto";
 };
 
 const quickSearch = (term) => {
   searchQuery.value = term;
-  performSearch();
-};
-
-const loadContent = async () => {
-  if (allContent.value.length === 0) {
-    try {
-      const res = await $fetch(endpoint.value + "/api/cms/content/list/");
-      allContent.value = Array.isArray(res) ? res : [];
-    } catch (error) {
-      console.error("Error loading content:", error);
-    }
-  }
+  return performSearch();
 };
 
 // Check if an item is related to Courses, Academic Degree Programs, or College VMG / Overview
 const isAcademicCourseItem = (item) => {
   if (!item) return false;
+  if (typeof item.is_academic === "boolean") return item.is_academic;
   if (item.isCollege) return true;
 
   const title = (item.title || "").trim().toLowerCase();
@@ -191,6 +200,14 @@ const isAcademicCourseItem = (item) => {
 // Route destination resolution: courses/colleges -> /academics/tertiary-education/${id}, news -> /news-updates/${id}
 const getDestinationUrl = (item) => {
   if (!item) return "/";
+  if (item.url) {
+    try {
+      const target = new URL(item.url, "https://lsu.edu.ph");
+      if (target.origin === "https://lsu.edu.ph" && /^\/(news-updates|academics\/tertiary-education)\/\d+$/.test(target.pathname)) {
+        return target.pathname;
+      }
+    } catch {}
+  }
   const itemId = item.id || item.content_id;
   if (isAcademicCourseItem(item)) {
     return `/academics/tertiary-education/${itemId}`;
@@ -246,81 +263,52 @@ const getItemCategory = (item) => {
   };
 };
 
-const performSearch = () => {
-  if (searchTimeout) clearTimeout(searchTimeout);
-
-  if (!searchQuery.value.trim()) {
-    searchResults.value = [];
-    searchLoading.value = false;
-    return;
-  }
-
+const performSearch = async () => {
+  const message = searchQuery.value.trim();
+  if (!message || searchLoading.value) return;
+  cancelSearch();
+  const revision = searchRevision;
+  const controller = new AbortController();
+  searchController = controller;
   searchLoading.value = true;
-
-  searchTimeout = setTimeout(() => {
-    const query = searchQuery.value.toLowerCase().trim();
-    const queryTerms = query.split(/\s+/).filter(Boolean);
-
-    const scored = allContent.value
-      .map((item) => {
-        const title = (item.title || "").toLowerCase();
-        const authors = (item.authors || "").toLowerCase();
-        const descriptions = (item.descriptions || item.description || "").toLowerCase();
-        const filters = (item.filters || "").toLowerCase();
-        const contentId = String(item.content_id || item.id || "").toLowerCase();
-
-        let score = 0;
-
-        // Exact & prefix matches
-        if (title === query) score += 120;
-        else if (title.startsWith(query)) score += 70;
-        else if (title.includes(query)) score += 40;
-
-        if (filters.includes(query)) score += 35;
-        if (authors.includes(query)) score += 30;
-        if (contentId === query) score += 50;
-        if (descriptions.includes(query)) score += 10;
-
-        // Multi-term match bonus
-        let matchedTerms = 0;
-        for (const term of queryTerms) {
-          const inTitle = title.includes(term);
-          const inFilters = filters.includes(term);
-          const inAuthors = authors.includes(term);
-          const inDesc = descriptions.includes(term);
-          const inId = contentId.includes(term);
-
-          if (inTitle) score += 20;
-          if (inFilters) score += 12;
-          if (inAuthors) score += 10;
-          if (inDesc) score += 5;
-          if (inId) score += 15;
-
-          if (inTitle || inFilters || inAuthors || inDesc || inId) {
-            matchedTerms++;
-          }
-        }
-
-        const matchesAllTerms = matchedTerms === queryTerms.length;
-
-        // Boost college / course items if query has academic terms or college acronyms
-        const isAcademic = isAcademicCourseItem(item);
-        if (isAcademic) {
-          const academicKeywords = ["sgs", "cas", "cba", "ccje", "ccsea", "con", "cte", "cthm", "cmls", "course", "program", "degree", "master", "doctor", "bachelor", "bs", "ba"];
-          if (academicKeywords.some((k) => queryTerms.includes(k) || query.includes(k))) {
-            score += 30;
-          }
-        }
-
-        return { item, score, matchesAllTerms };
-      })
-      .filter((res) => res.score > 0 || res.matchesAllTerms)
-      .sort((a, b) => b.score - a.score)
-      .map((res) => res.item);
-
-    searchResults.value = scored.slice(0, 30);
-    searchLoading.value = false;
-  }, 200);
+  searchError.value = "";
+  searchReply.value = "";
+  searchSources.value = [];
+  searchResults.value = [];
+  submittedQuery.value = message;
+  activeTab.value = "all";
+  try {
+    const response = await $fetch(`${endpoint.value.replace(/\/+$/, "")}/api/lsuanimoaichat/search/`, {
+      method: "POST",
+      body: { message, history: searchHistory.value.slice(-6) },
+      signal: controller.signal,
+      timeout: 55000,
+      retry: 0,
+    });
+    if (revision !== searchRevision) return;
+    searchResults.value = Array.isArray(response.results) ? response.results : [];
+    searchReply.value = response.reply || "";
+    searchSources.value = (Array.isArray(response.sources) ? response.sources : []).filter(source => {
+      try {
+        const url = new URL(source.url);
+        return url.origin === "https://lsu.edu.ph" && /^\/(news-updates|academics\/tertiary-education)\/\d+$/.test(url.pathname);
+      } catch { return false; }
+    });
+    if (response.generated) {
+      searchHistory.value = [...searchHistory.value, { sender: "user", message },
+        { sender: "bot", message: searchReply.value.slice(0, 2000) }].slice(-6);
+    }
+  } catch (error) {
+    if (revision !== searchRevision) return;
+    searchError.value = error?.statusCode === 429
+      ? "Please wait a moment before searching again."
+      : "Search could not connect. Please try again.";
+  } finally {
+    if (revision === searchRevision) {
+      searchLoading.value = false;
+      searchController = null;
+    }
+  }
 };
 
 const filteredSearchResults = computed(() => {
@@ -388,17 +376,20 @@ const getSdgBadges = (item) => {
   return badges;
 };
 
+const handleSearchKeydown = (event) => {
+  if (event.key === "Escape" && showSearchModal.value) closeSearchModal();
+};
+
 onMounted(() => {
   window.addEventListener("scroll", handleScroll);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && showSearchModal.value) {
-      closeSearchModal();
-    }
-  });
+  document.addEventListener("keydown", handleSearchKeydown);
 });
 
 onBeforeUnmount(() => {
+  cancelSearch();
+  if (showSearchModal.value) document.body.style.overflow = "auto";
   window.removeEventListener("scroll", handleScroll);
+  document.removeEventListener("keydown", handleSearchKeydown);
 });
 
 /* -------------------- NAV DATA -------------------- */
@@ -755,6 +746,9 @@ const shortcutLinks = ref([
   >
     <div
       class="w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl transition-all border border-gray-100 flex flex-col max-h-[90vh]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ainimo-search-title"
       @click.stop
     >
       <!-- Modal Header -->
@@ -764,11 +758,11 @@ const shortcutLinks = ref([
             <i class="fa fa-magnifying-glass text-lg"></i>
           </div>
           <div>
-            <h3 class="text-base font-bold tracking-tight text-white">
-              Universal Search
+            <h3 id="ainimo-search-title" class="text-base font-bold tracking-tight text-white">
+              AInimo Search
             </h3>
             <p class="text-xs text-green-200">
-              Degree programs, colleges, news, updates, and announcements
+              Ask a question and explore published LSU content
             </p>
           </div>
         </div>
@@ -783,26 +777,36 @@ const shortcutLinks = ref([
 
       <!-- Search Input Area -->
       <div class="border-b border-gray-100 bg-gray-50/50 p-4">
-        <div class="relative flex items-center">
+        <form class="flex items-center gap-2" @submit.prevent="performSearch">
+        <div class="relative flex-1 flex items-center">
           <i
             class="fa fa-search absolute left-4 text-base text-gray-400 pointer-events-none"
           ></i>
           <input
             v-model="searchQuery"
-            @input="performSearch"
+            @input="handleSearchInput"
+            maxlength="1000"
+            aria-label="Ask AInimo Search"
             autofocus
-            placeholder="Search courses, degree programs, colleges, news, announcements..."
+            placeholder="Ask about programs, news, events, or LSU services..."
             class="w-full rounded-xl border border-gray-200 bg-white py-3 pl-11 pr-10 text-sm text-gray-800 placeholder-gray-400 shadow-sm transition focus:border-green-600 focus:outline-none focus:ring-2 focus:ring-green-600/20"
           />
           <button
             v-if="searchQuery"
             @click="clearSearch"
+            type="button"
             class="absolute right-3 text-gray-400 hover:text-gray-600 p-1"
             title="Clear search"
           >
             <i class="fa fa-circle-xmark text-base"></i>
           </button>
         </div>
+
+          <button type="submit" :disabled="searchLoading || !searchQuery.trim()"
+            class="rounded-xl bg-green-900 px-4 py-3 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">
+            {{ searchLoading ? 'Searching...' : 'Ask' }}
+          </button>
+        </form>
 
         <!-- Filter Tabs (When results exist) -->
         <div
@@ -849,23 +853,39 @@ const shortcutLinks = ref([
       </div>
 
       <!-- Results Body -->
-      <div class="flex-1 overflow-y-auto p-4 space-y-3 min-h-[220px]">
+      <div class="flex-1 overflow-y-auto p-4 space-y-3 min-h-[220px]" aria-live="polite" :aria-busy="searchLoading">
+        <div v-if="searchReply && !searchLoading" class="rounded-xl border border-green-200 bg-green-50/60 p-4">
+          <p class="mb-2 text-xs font-bold text-green-900">AInimo</p>
+          <p class="whitespace-pre-wrap text-sm leading-relaxed text-gray-800">{{ searchReply }}</p>
+          <div v-if="searchSources.length" class="mt-3 flex flex-wrap gap-2">
+            <a v-for="source in searchSources" :key="source.url" :href="source.url"
+              class="rounded-lg border border-green-200 bg-white px-2 py-1 text-xs text-green-900 hover:underline">
+              {{ source.title }}
+            </a>
+          </div>
+          <p v-if="searchSources.length" class="mt-3 text-xs text-gray-500">Based on published LSU content. Ask a follow-up above.</p>
+        </div>
         <!-- Loading State -->
         <div v-if="searchLoading" class="py-12 text-center">
           <div class="inline-flex h-12 w-12 items-center justify-center rounded-full bg-green-50 text-green-700">
             <i class="fa fa-spinner fa-spin text-xl"></i>
           </div>
-          <p class="mt-3 text-sm font-medium text-gray-700">Searching through LSU records...</p>
+          <p class="mt-3 text-sm font-medium text-gray-700">AInimo is searching published LSU content...</p>
+        </div>
+
+        <div v-else-if="searchError" class="py-8 text-center" role="alert">
+          <p class="text-sm text-gray-700">{{ searchError }}</p>
+          <button @click="performSearch" class="mt-3 text-sm font-semibold text-green-900 hover:underline">Try again</button>
         </div>
 
         <!-- Empty Query State / Quick Search Suggestions -->
-        <div v-else-if="!searchQuery.trim()" class="py-8 px-4 text-center">
+        <div v-else-if="!submittedQuery" class="py-8 px-4 text-center">
           <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-50 text-green-800 mb-3">
             <i class="fa fa-compass text-2xl"></i>
           </div>
           <h4 class="text-sm font-bold text-gray-800">What are you looking for?</h4>
           <p class="mt-1 text-xs text-gray-500 max-w-md mx-auto">
-            Type a program title, college abbreviation (e.g. Animo Run, SDGs, EdTech), degree course, or news topic.
+            Ask naturally, such as "What nursing programs are available?" You can ask follow-up questions after an answer.
           </p>
 
           <div class="mt-4 flex flex-wrap justify-center gap-1.5 max-w-lg mx-auto">
@@ -890,7 +910,7 @@ const shortcutLinks = ref([
           </div>
           <h4 class="text-sm font-bold text-gray-800">No results found</h4>
           <p class="mt-1 text-xs text-gray-500">
-            We couldn't find anything matching "<span class="font-semibold text-gray-700">{{ searchQuery }}</span>"
+            We couldn't find anything matching "<span class="font-semibold text-gray-700">{{ submittedQuery }}</span>"
             <span v-if="activeTab !== 'all'"> in this category</span>.
           </p>
           <button
