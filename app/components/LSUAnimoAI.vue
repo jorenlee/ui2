@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { normalizeAnimoReply } from '../utils/animoReply.js'
 
 const LSU_SEAL = 'https://lsu-media-styles.sgp1.digitaloceanspaces.com/Logos/University%20Seal/LSU%20Seal.PNG'
 const FEMALE_AGENT = 'https://lsu-media-styles.sgp1.digitaloceanspaces.com/AIAgent/FemaleAgentProfile.jpg'
@@ -880,7 +881,7 @@ const scrollToBottom = () => {
 const sourceLabel = (src) => {
   if (!src) return null
   if (src === 'ai_unavailable') return { icon: 'fa fa-triangle-exclamation', text: 'AI temporarily unavailable', cls: 'text-amber-700 border-amber-200 bg-amber-50' }
-  if (['greeting', 'thanks', 'conversation'].includes(src)) return { icon: 'fa fa-comments', text: 'AInimo', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
+  if (['greeting', 'thanks', 'conversation', 'confidential_request'].includes(src)) return { icon: 'fa fa-comments', text: 'AInimo', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'conversation_fallback') return { icon: 'fa fa-book-open', text: 'Reference answer', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (src === 'communication_policy') return { icon: 'fa fa-comments', text: 'Lasallian Reminder', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
   if (['google_adk', 'website', 'website_links'].includes(src)) return { icon: 'fa fa-globe', text: 'LSU Website', cls: 'text-emerald-700 border-emerald-200 bg-emerald-50' }
@@ -906,9 +907,9 @@ const officialSources = (sources) => {
   }).slice(0, 5)
 }
 
-const renderText = (text) => {
+const renderText = (text, aiReply = true) => {
   if (!text) return ''
-  const escaped = text
+  const escaped = (aiReply ? normalizeAnimoReply(text) : String(text))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -1306,7 +1307,7 @@ onUnmounted(() => {
                 </div>
 
                 <!-- Text content -->
-                <div v-else class="break-words" v-html="renderText(msg.text)"></div>
+                <div v-else class="break-words" v-html="renderText(msg.text, msg.sender === 'bot')"></div>
 
                 <div v-if="msg.sender === 'bot' && msg.sources?.length" class="mt-2 pt-2 border-t border-emerald-100 text-[11px]">
                   <div class="font-semibold text-emerald-800 mb-1">{{ msg.source === 'website_links' ? 'Related LSU pages' : 'Official LSU sources' }}</div>

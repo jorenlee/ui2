@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { normalizeAnimoReply } from '../app/utils/animoReply.js';
 
 const nr = createRequire(import.meta.resolve('nuxt'));
 const vr = createRequire(nr.resolve('vue'));
@@ -10,15 +11,17 @@ const { parse, compileScript, compileTemplate, compileStyle } = vr('@vue/compile
 const filename = new URL('../app/components/LSUAnimoAI.vue', import.meta.url);
 const { descriptor, errors } = parse(readFileSync(filename, 'utf8'));
 const compiled = compileScript(descriptor, { id: 'animo-chat-adk' }).content
-  .replace(/^import .* from ['"]vue['"];?\r?$/gm, '').replace('export default', 'return');
+  .replace(/^import .* from ['"]vue['"];?\r?$/gm, '')
+  .replace(/^import .*animoReply\.js['"];?\r?$/gm, '').replace('export default', 'return');
 
 const SESSION_KEY = 'lsuanimoai_session:https://example.com';
 
 function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://example.com', clock = null, page = { hidden: false } } = {}) {
   const scope = Vue.effectScope();
-  const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'process', 'localStorage', 'setTimeout', 'clearTimeout', 'Date', 'document',
+  const component = new Function('Vue', 'normalizeAnimoReply', 'useRuntimeConfig', '$fetch', 'process', 'localStorage', 'setTimeout', 'clearTimeout', 'Date', 'document',
     `const { ref, computed, nextTick, onMounted, onUnmounted } = Vue;\n${compiled}`)(
     { ...Vue, onMounted() {}, onUnmounted() {} },
+    normalizeAnimoReply,
     () => ({ public: { apiUrl } }), fetch, { client }, {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),
@@ -28,6 +31,18 @@ function chat(fetch, { client = false, storage = new Map(), apiUrl = 'https://ex
   const state = scope.run(() => component.setup({}, { expose() {} }));
   return { state, dispose() { state.stopFeedbackIdleTimer(); state.stopPolling(); scope.stop(); } };
 }
+
+test('visitor chat displays only readable AI text and keeps visitor messages unchanged', () => {
+  const subject = chat(async () => ({}));
+  try {
+    const raw = JSON.stringify({ action: 'answer', reply: 'First line\nSecond line', source_ids: [] })
+      .replace(/"/g, '\\"');
+    assert.equal(subject.state.renderText(raw), 'First line<br>Second line');
+    assert.ok(subject.state.renderText(raw, false).includes('action'));
+    const unsafe = JSON.stringify({ reply: '<img src=x onerror=alert(1)>' });
+    assert.ok(!subject.state.renderText(unsafe).includes('<img'));
+  } finally { subject.dispose(); }
+});
 
 function feedbackClock() {
   let now = Date.UTC(2026, 11, 22), nextId = 0;

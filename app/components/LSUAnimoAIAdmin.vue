@@ -1,4 +1,5 @@
 <script setup>
+import { normalizeAnimoReply } from '../utils/animoReply.js'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 
 const props = defineProps({
@@ -8,8 +9,16 @@ const props = defineProps({
 const config = useRuntimeConfig()
 const endpoint = config.public.apiUrl
 
+const abuseFlagLabel = (flag) => ({
+  profanity: 'Vulgar language', personal_insult: 'Personal insult', ai_disrespect: 'Abusive language',
+  sexual_inappropriate: 'Sexual vulgarity', hate_speech: 'Hate speech', discrimination: 'Discrimination',
+  harassment: 'Harassment', threatening_language: 'Threat', repeated_offense: 'Repeated abuse',
+  sensitive_request: 'Private information request', prompt_injection: 'Possible instruction bypass',
+  attack_payload: 'Possible attack payload', attack_threat: 'Attack or violence threat',
+}[flag] || 'Flagged for review')
+
 // ─── TABS ─────────────────────────────────────────────────────────────
-const activeTab = ref('sessions') // Active chat, knowledge and archive
+const activeTab = ref('sessions') // Active chat, knowledge, archive and IP records
 const isSessionTab = computed(() => ['sessions', 'archived'].includes(activeTab.value))
 
 // ─── STATS ────────────────────────────────────────────────────────────
@@ -260,6 +269,7 @@ const detailLoading = ref(false)
 const showDetail = ref(false)
 const detailDialog = ref(null)
 const detailMessages = ref(null)
+const detailMessageFocusId = ref(null)
 const followingLatest = ref(true)
 const detailRect = ref(null)
 const detailExpanded = ref(false)
@@ -394,7 +404,10 @@ const onDetailModalEntered = () => {
   if (typeof document !== 'undefined' && detailDialog.value && !detailDialog.value.contains(document.activeElement)) {
     detailDialog.value.focus({ preventScroll: true })
   }
-  scrollDetailToLatest()
+  if (detailMessageFocusId.value) {
+    followingLatest.value = false
+    scrollToReplyQuestion(detailMessageFocusId.value)
+  } else scrollDetailToLatest()
 }
 const handleDetailKeydown = (event) => {
   if (event.key === 'Escape') {
@@ -473,6 +486,80 @@ const fetchSessions = async ({ silent = false } = {}) => {
   }
 }
 
+const ipRecords = ref([])
+const ipRecordsLoading = ref(false)
+const ipRecordsBusy = ref(false)
+const ipRecordsError = ref('')
+const ipRecordSearch = ref('')
+const ipRecordReason = ref('all')
+const ipRecordPage = ref(1)
+const ipRecordCount = ref(0)
+const ipRecordTotalPages = ref(1)
+let ipRecordRequestId = 0
+let ipRecordController = null
+
+const fetchIPRecords = async ({ silent = false } = {}) => {
+  const requestId = ++ipRecordRequestId
+  ipRecordController?.abort()
+  ipRecordController = new AbortController()
+  ipRecordsBusy.value = true
+  if (!silent) ipRecordsLoading.value = true
+  ipRecordsError.value = ''
+  const params = new URLSearchParams({
+    search: ipRecordSearch.value.trim(), reason: ipRecordReason.value,
+    page: String(ipRecordPage.value), page_size: '50',
+  })
+  try {
+    const result = await $fetch(`${endpoint}/api/lsuanimoaichat/admin/ip-records/?${params}`, {
+      signal: ipRecordController.signal,
+    })
+    if (requestId !== ipRecordRequestId) return
+    ipRecords.value = result.results
+    ipRecordCount.value = result.count
+    ipRecordPage.value = result.page
+    ipRecordTotalPages.value = result.total_pages
+  } catch (error) {
+    if (requestId !== ipRecordRequestId) return
+    ipRecords.value = []
+    ipRecordCount.value = 0
+    ipRecordTotalPages.value = 1
+    const status = error?.statusCode || error?.status || error?.response?.status
+    ipRecordsError.value = [401, 403].includes(status)
+      ? 'You do not have permission to view IP address records.'
+      : 'Could not load IP address records. Please try again.'
+  } finally {
+    if (requestId === ipRecordRequestId) {
+      ipRecordsLoading.value = false
+      ipRecordsBusy.value = false
+    }
+  }
+}
+const searchIPRecords = () => {
+  ipRecordPage.value = 1
+  return fetchIPRecords()
+}
+const goIPRecordPage = (page) => {
+  ipRecordPage.value = Math.min(Math.max(1, page), ipRecordTotalPages.value)
+  return fetchIPRecords()
+}
+const openIPRecord = async (record) => {
+  activeTab.value = record.is_archived ? 'archived' : 'sessions'
+  await nextTick()
+  await openDetail({ id: record.session_pk })
+  await nextTick()
+  if (detailSession.value?.id === record.session_pk) {
+    detailMessageFocusId.value = record.id
+    followingLatest.value = false
+    scrollToReplyQuestion(record.id)
+  }
+}
+const refreshAdminData = () => {
+  fetchStats()
+  fetchSessions()
+  fetchFaqs()
+  if (activeTab.value === 'ip-addresses') fetchIPRecords()
+}
+
 const workflowStatus = (session) => session.is_archived ? 'archived' : 'open'
 const activeSessions = computed(() => sessions.value.filter(session => !session.is_archived))
 const archivedSessions = computed(() => sessions.value.filter(session => session.is_archived))
@@ -504,6 +591,7 @@ watch(filteredSessions, (visible) => {
 
 const openDetail = async (session) => {
   if (bulkMovingSessions.value || bulkDeletingSessions.value) return
+  detailMessageFocusId.value = null
   const requestId = ++detailRequestId
   if (detailSession.value?.id !== session.id) {
     detailSession.value = null
@@ -797,7 +885,7 @@ const fetchSuggestedReply = async () => {
       suggestionError.value = 'The conversation changed. Refresh the session to get an updated suggestion.'
       return
     }
-    suggestedReply.value = result.reply.trim()
+    suggestedReply.value = normalizeAnimoReply(result.reply)
   } catch {
     if (requestId === suggestionRequestId && key === suggestionKey.value && !controller.signal.aborted) {
       suggestionError.value = 'Could not load a suggested reply. Try again or type your reply below.'
@@ -933,6 +1021,9 @@ const bulkMoveSessions = async () => {
 }
 
 const pollAdminData = async () => {
+  if (activeTab.value === 'ip-addresses' && !ipRecordsBusy.value && !ipRecordsError.value) {
+    await fetchIPRecords({ silent: true })
+  }
   if (isSessionTab.value && !sessionsLoading.value && !bulkDeletingSessions.value && !workflowSaving.value) {
     await fetchSessions({ silent: true })
     if (!statsLoading.value) fetchStats()
@@ -964,6 +1055,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  ipRecordRequestId++
+  ipRecordController?.abort()
   exportRequestId++
   clearSessionExport()
   finishDetailInteraction()
@@ -980,6 +1073,10 @@ onUnmounted(() => {
 })
 
 watch(activeTab, (tab) => {
+  ipRecordRequestId++
+  ipRecordController?.abort()
+  ipRecordsLoading.value = false
+  ipRecordsBusy.value = false
   sessionPage.value = 1
   selectedSessionIds.value = []
   selectedFaqIds.value = []
@@ -988,6 +1085,7 @@ watch(activeTab, (tab) => {
   if (isSessionTab.value) fetchSessions()
   if (tab === 'knowledge') fetchFaqs()
   if (tab === 'stats') fetchStats()
+  if (tab === 'ip-addresses') fetchIPRecords()
 })
 
 watch([knowledgeSearch, knowledgeCategory], () => {
@@ -1017,9 +1115,9 @@ const sessionStatusLabel = (session) => session.is_archived ? 'Archived' : 'Acti
 const sessionStatusClass = (session) => session.is_archived ? 'badge-archived' : 'badge-auto'
 
 
-const formatMessage = (message) => {
+const formatMessage = (message, aiReply = true) => {
   // Escape message content before adding the supported formatting tags.
-  const escaped = String(message ?? '')
+  const escaped = (aiReply ? normalizeAnimoReply(message) : String(message ?? ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -1062,7 +1160,7 @@ const formatMessage = (message) => {
           <i :class="['fa', exportingSessions ? 'fa-spinner fa-spin' : 'fa-file-pdf-o']" aria-hidden="true"></i>
           {{ exportingSessions ? 'Preparing...' : 'Export PDF' }}<span v-if="selectedSessionIds.length"> ({{ selectedSessionIds.length }})</span>
         </button>
-        <button class="btn-refresh" @click="fetchStats(); fetchSessions(); fetchFaqs()">
+        <button class="btn-refresh" @click="refreshAdminData">
           <i class="fa fa-refresh"></i> Refresh
         </button>
       </div>
@@ -1102,7 +1200,54 @@ const formatMessage = (message) => {
         <i class="fa fa-archive"></i> Archived
         <span class="tab-badge">{{ archivedSessions.length }}</span>
       </button>
+      <button :class="['tab-btn', activeTab === 'ip-addresses' ? 'tab-active' : '']" @click="activeTab = 'ip-addresses'">
+        <i class="fa fa-shield" aria-hidden="true"></i> IP Address Viewer
+      </button>
     </div>
+
+    <section v-if="activeTab === 'ip-addresses'" class="tab-content" aria-label="IP Address Viewer">
+      <p class="ip-viewer-note">IP records for messages flagged for vulgar language, threats, or possible malicious requests. Open a conversation to review its context.</p>
+      <form class="toolbar" role="search" aria-label="Search IP address records" @submit.prevent="searchIPRecords">
+        <div class="search-wrap">
+          <i class="fa fa-search search-ico" aria-hidden="true"></i>
+          <input v-model="ipRecordSearch" type="search" maxlength="200" class="ai-input" placeholder="Search IP address, session ID, or message" aria-label="Search IP address, session ID, or message" />
+        </div>
+        <select v-model="ipRecordReason" class="ai-select" aria-label="Filter IP records by reason" @change="searchIPRecords">
+          <option value="all">All reasons</option>
+          <option value="language">Vulgar or abusive language</option>
+          <option value="threat">Threats</option>
+          <option value="malicious">Malicious requests</option>
+        </select>
+        <button type="submit" class="btn-primary" :disabled="ipRecordsLoading"><i class="fa fa-search" aria-hidden="true"></i> Search</button>
+      </form>
+      <div v-if="ipRecordsLoading" class="ai-loading" role="status"><div class="spinner"></div> Loading IP address records...</div>
+      <div v-else-if="ipRecordsError" class="ai-error" role="alert">{{ ipRecordsError }} <button type="button" class="btn-ghost" @click="fetchIPRecords()">Retry</button></div>
+      <template v-else>
+        <div class="ai-table-wrap">
+          <table class="ai-table ip-record-table">
+            <caption class="sr-only">Flagged visitor messages and their recorded request IP addresses</caption>
+            <thead><tr><th>IP address</th><th>Reason</th><th>Visitor message</th><th>Date and time</th><th>Conversation</th></tr></thead>
+            <tbody>
+              <tr v-if="!ipRecords.length"><td colspan="5" class="empty-row">No flagged messages match these filters. IP addresses are recorded for new flagged messages only.</td></tr>
+              <tr v-for="record in ipRecords" :key="record.id">
+                <td class="ip-record-ip"><code>{{ record.abuse_ip_address || 'Unavailable' }}</code><small v-if="record.abuse_ip_address">{{ record.abuse_ip_source === 'forwarded_for' ? 'Via trusted proxy' : 'Direct connection address' }}</small></td>
+                <td><span v-for="flag in record.abuse_flags" :key="flag" class="ip-record-reason">{{ abuseFlagLabel(flag) }}</span></td>
+                <td class="ip-record-message">{{ record.message }}</td>
+                <td class="td-date">{{ record.created_at_formatted }}</td>
+                <td><code class="ip-record-session">{{ record.session_id }}</code><span class="ip-record-status">{{ record.is_archived ? 'Archived' : 'Active' }}</span><button type="button" class="btn-ghost" :aria-label="`View conversation for flagged message ${record.id}`" @click="openIPRecord(record)"><i class="fa fa-eye" aria-hidden="true"></i> View conversation</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <nav class="ai-pagination" aria-label="IP record pages">
+          <span class="page-info" role="status">{{ ipRecordCount }} flagged message{{ ipRecordCount === 1 ? '' : 's' }} · Page {{ ipRecordPage }} of {{ ipRecordTotalPages }}</span>
+          <div class="page-btns">
+            <button type="button" class="page-btn" :disabled="ipRecordPage <= 1 || ipRecordsBusy" @click="goIPRecordPage(ipRecordPage - 1)">Previous</button>
+            <button type="button" class="page-btn" :disabled="ipRecordPage >= ipRecordTotalPages || ipRecordsBusy" @click="goIPRecordPage(ipRecordPage + 1)">Next</button>
+          </div>
+        </nav>
+      </template>
+    </section>
 
     <!-- ════════════════════════════════════════ -->
     <!-- TAB: CHAT SESSIONS                      -->
@@ -1263,7 +1408,13 @@ const formatMessage = (message) => {
                   <strong>Reply to Visitor</strong>
                   <span>{{ msg.reply_to.message }}</span>
                 </button>
-                <div class="det-msg-body" v-html="formatMessage(msg.message)"></div>
+                <div class="det-msg-body" v-html="formatMessage(msg.message, msg.sender === 'bot')"></div>
+                <div v-if="msg.sender === 'user' && msg.abuse_flags?.length" class="det-abuse-record">
+                  <strong>Flagged for review</strong>
+                  <span>{{ msg.abuse_flags.map(abuseFlagLabel).join(' · ') }}</span>
+                  <span>Request IP: <code>{{ msg.abuse_ip_address || 'Unavailable' }}</code></span>
+                  <span v-if="msg.abuse_ip_address" class="det-abuse-source">{{ msg.abuse_ip_source === 'forwarded_for' ? 'Via trusted proxy' : 'Direct connection address' }}</span>
+                </div>
                 <div v-if="msg.faq_matched && msg.source !== 'ai_unavailable'" class="det-faq-tag">
                   <i class="fa fa-tag"></i> Knowledge reference
                 </div>
@@ -1543,6 +1694,15 @@ const formatMessage = (message) => {
 .tab-badge { padding:2px 8px;border-radius:100px;background:#e2e8f0;color:#64748b;font-size:11px;font-weight:700; }
 .dark-mode .tab-badge { background:#334155;color:#94a3b8; }
 .tab-content { padding-top:4px; }
+.ip-viewer-note { color:#52685c;font-size:13px;line-height:1.6;margin:0 0 16px; }
+.ip-record-table { min-width:900px; }
+.ip-record-ip code { white-space:nowrap; }
+.ip-record-ip small, .ip-record-session, .ip-record-status { display:block;margin:6px 0;font-size:11px; }
+.ip-record-session { overflow-wrap:anywhere;max-width:180px; }
+.ip-record-message { min-width:180px;max-width:360px;white-space:pre-wrap;overflow-wrap:anywhere; }
+.ip-record-reason { display:block;margin-bottom:5px;font-size:12px;color:#9b372c; }
+.dark-mode .ip-viewer-note { color:#b7cabb; }
+.dark-mode .ip-record-reason { color:#ffd3cc; }
 
 /* ─── TOOLBAR ────────────────────────────────── */
 .toolbar { display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px; }
@@ -1671,6 +1831,9 @@ a.detail-email:hover { color:#006b3f;text-decoration:underline; }
 .dark-mode .archived-banner, .dark-mode .badge-archived { background:#263c30;color:#cce3d2;border-color:#426b50; }
 .dark-mode .archive-tab-note { color:#b7cabb; }
 .detail-messages { flex:1 1 0;min-height:80px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;padding:24px;display:flex;flex-direction:column;gap:14px;background:#fafcfb;scrollbar-gutter:stable; }
+.det-abuse-record { display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:10px 12px;border:1px solid #f1b4ac;border-radius:8px;background:#fff4f2;color:#8b3026;font-size:12px;overflow-wrap:anywhere; }
+.det-abuse-source { font-size:11px; }
+.dark-mode .det-abuse-record { background:#3b2421;border-color:#8f5148;color:#ffd3cc; }
 .dark-mode .detail-messages { background:#14231d; }
 .det-msg { position:relative;align-self:flex-end;width:fit-content;max-width:88%;box-sizing:border-box;padding:14px 16px;border-radius:14px 14px 4px 14px;background:#fff;border:1px solid #e3ebe6;flex-shrink:0;min-width:0; }
 .det-reply-action { position:absolute;left:calc(100% + 7px);top:50%;transform:translateY(-50%);width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #dce4df;border-radius:50%;background:#f0f5f2;color:#52685c;cursor:pointer; }

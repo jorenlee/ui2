@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { normalizeAnimoReply } from '../app/utils/animoReply.js';
 
 const nr = createRequire(import.meta.resolve('nuxt'));
 const vr = createRequire(nr.resolve('vue'));
@@ -10,7 +11,8 @@ const { parse, compileScript, compileTemplate, compileStyle } = vr('@vue/compile
 const filename = new URL('../app/components/LSUAnimoAIAdmin.vue', import.meta.url);
 const { descriptor, errors } = parse(readFileSync(filename, 'utf8'));
 const compiled = compileScript(descriptor, { id: 'animo-admin-test' }).content
-  .replace(/^import .* from ['"]vue['"];?\r?$/gm, '').replace('export default', 'return');
+  .replace(/^import .* from ['"]vue['"];?\r?$/gm, '')
+  .replace(/^import .*animoReply\.js['"];?\r?$/gm, '').replace('export default', 'return');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
   let resolve;
@@ -74,6 +76,23 @@ test('session search makes no escalation filter request', async () => {
     assert.ok(request);
     assert.equal(new URL(request.url).searchParams.get('search'), 'sample query');
     assert.equal(new URL(request.url).searchParams.has('escalated'), false);
+  } finally { subject.dispose(); }
+});
+
+test('staff suggestions display and insert only the readable answer without agent metadata', async () => {
+  const raw = JSON.stringify({ action: 'answer', reply: 'Please visit https://lsu.edu.ph/directory.', source_ids: [] })
+    .replace(/"/g, '\\"');
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion(10, raw) : session());
+  try {
+    const s = subject.state;
+    await s.openDetail({ id: 1 });
+    await settle();
+    assert.equal(s.suggestedReply.value, 'Please visit https://lsu.edu.ph/directory.');
+    await s.useSuggestedReply();
+    assert.equal(s.adminReplyText.value, s.suggestedReply.value);
+    assert.ok(!s.formatMessage(raw).includes('source_ids'));
+    assert.ok(s.formatMessage(raw, false).includes('source_ids'));
+    assert.ok(!s.formatMessage(JSON.stringify({ reply: '<script>alert(1)</script>' })).includes('<script>'));
   } finally { subject.dispose(); }
 });
 
@@ -675,9 +694,10 @@ test('a delayed detail poll cannot undo a completed bulk move', async () => {
 
 function panel(fetch, { listSessions = () => [] } = {}) {
   const calls = [], cleanup = [], scope = Vue.effectScope();
-  const component = new Function('Vue', 'useRuntimeConfig', '$fetch', 'setTimeout',
+  const component = new Function('Vue', 'normalizeAnimoReply', 'useRuntimeConfig', '$fetch', 'setTimeout',
     `const { ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;\n${compiled}`)(
     { ...Vue, onMounted() {}, onUnmounted: fn => cleanup.push(fn) },
+    normalizeAnimoReply,
     () => ({ public: { apiUrl: 'https://example.com/prefix' } }),
     async (url, options) => {
       calls.push({ url, options });
@@ -689,6 +709,119 @@ function panel(fetch, { listSessions = () => [] } = {}) {
   const state = scope.run(() => component.setup({ darkMode: false }, { expose() {} }));
   return { state, calls, dispose() { scope.stop(); cleanup.forEach(fn => fn()); } };
 }
+
+const ipPage = (results = [], extra = {}) => ({ count: results.length, page: 1, page_size: 50, total_pages: 1, results, ...extra });
+
+test('IP Address Viewer loads only when opened and submits search and reason filters', async () => {
+  const subject = panel(async () => ipPage([{ id: 1, abuse_ip_address: '198.51.100.9' }]));
+  try {
+    const s = subject.state;
+    assert.equal(subject.calls.some(call => call.url.includes('/ip-records/')), false);
+    s.activeTab.value = 'ip-addresses';
+    await settle();
+    assert.equal(s.ipRecords.value[0].abuse_ip_address, '198.51.100.9');
+    assert.equal(s.isSessionTab.value, false);
+    s.ipRecordPage.value = 3;
+    s.ipRecordSearch.value = '  2001:db8::10  ';
+    s.ipRecordReason.value = 'threat';
+    await s.searchIPRecords();
+    const url = new URL(subject.calls.at(-1).url);
+    assert.equal(url.searchParams.get('search'), '2001:db8::10');
+    assert.equal(url.searchParams.get('reason'), 'threat');
+    assert.equal(url.searchParams.get('page'), '1');
+    assert.equal(url.searchParams.get('page_size'), '50');
+  } finally { subject.dispose(); }
+});
+
+test('IP viewer paginates server results and clears records when access is denied', async () => {
+  let denied = false;
+  const subject = panel(async url => {
+    if (denied) throw Object.assign(new Error('Denied'), { statusCode: 403 });
+    const page = Number(new URL(url).searchParams.get('page'));
+    return ipPage([{ id: page, abuse_ip_address: null }], { count: 51, page, total_pages: 2 });
+  });
+  try {
+    const s = subject.state;
+    s.activeTab.value = 'ip-addresses';
+    await settle();
+    await s.goIPRecordPage(2);
+    assert.equal(s.ipRecordPage.value, 2);
+    assert.equal(s.ipRecords.value[0].id, 2);
+    assert.equal(s.ipRecords.value[0].abuse_ip_address, null);
+    denied = true;
+    await s.fetchIPRecords();
+    assert.deepEqual(s.ipRecords.value, []);
+    assert.equal(s.ipRecordCount.value, 0);
+    assert.match(s.ipRecordsError.value, /do not have permission/);
+    assert.equal(s.ipRecordsBusy.value, false);
+  } finally { subject.dispose(); }
+});
+
+test('new IP searches ignore stale results and abort requests when leaving the viewer', async () => {
+  const pending = deferred();
+  const subject = panel(async url => new URL(url).searchParams.get('search') === 'old'
+    ? pending.promise : ipPage([{ id: 2 }]));
+  try {
+    const s = subject.state;
+    s.activeTab.value = 'ip-addresses';
+    await settle();
+    s.ipRecordSearch.value = 'old';
+    const old = s.searchIPRecords();
+    const oldRequest = subject.calls.at(-1);
+    s.ipRecordSearch.value = 'new';
+    await s.searchIPRecords();
+    assert.equal(oldRequest.options.signal.aborted, true);
+    pending.resolve(ipPage([{ id: 1 }]));
+    await old;
+    assert.equal(s.ipRecords.value[0].id, 2);
+    const latest = subject.calls.at(-1);
+    s.activeTab.value = 'knowledge';
+    await settle();
+    assert.equal(latest.options.signal.aborted, true);
+  } finally { subject.dispose(); }
+});
+
+test('IP viewer errors can be retried and polling refreshes records without calling AI', async () => {
+  let fail = true;
+  const subject = panel(async () => {
+    if (fail) throw new Error('Network unavailable');
+    return ipPage([{ id: 3 }]);
+  });
+  try {
+    const s = subject.state;
+    s.activeTab.value = 'ip-addresses';
+    await settle();
+    assert.match(s.ipRecordsError.value, /Could not load/);
+    fail = false;
+    await s.fetchIPRecords();
+    assert.equal(s.ipRecordsError.value, '');
+    await s.pollAdminData();
+    assert.equal(s.ipRecords.value[0].id, 3);
+    assert.equal(subject.calls.filter(call => call.url.includes('/ip-records/')).length, 3);
+    assert.equal(subject.calls.some(call => call.url.includes('/suggested-reply/')), false);
+  } finally { subject.dispose(); }
+});
+
+test('IP viewer opens the original archived conversation at its flagged visitor message', async () => {
+  const previousDocument = globalThis.document;
+  const scrolled = [];
+  globalThis.document = { body: { style: { overflow: 'auto' } }, activeElement: null,
+    getElementById: id => ({ scrollIntoView: () => scrolled.push(id) }) };
+  const subject = panel(async url => url.endsWith('/suggested-reply/') ? suggestion(70) : { ...session(7), is_archived: true });
+  try {
+    const s = subject.state;
+    await s.openIPRecord({ id: 70, session_pk: 7, is_archived: true });
+    assert.equal(s.activeTab.value, 'archived');
+    assert.equal(s.detailSession.value.id, 7);
+    assert.equal(s.showDetail.value, true);
+    assert.equal(s.followingLatest.value, false);
+    assert.deepEqual(scrolled, ['admin-chat-message-70']);
+    s.onDetailModalEntered();
+    assert.equal(scrolled.at(-1), 'admin-chat-message-70');
+    assert.equal(s.followingLatest.value, false);
+    assert.ok(subject.calls.some(call => call.url.endsWith('/sessions/7/')));
+  } finally { subject.dispose(); globalThis.document = previousDocument; }
+});
 
 function pdfDocument() {
   const previous = globalThis.document;

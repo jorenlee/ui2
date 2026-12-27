@@ -56,6 +56,7 @@ declare global {
   const markRaw: typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue').markRaw
   const navigateTo: typeof import('../../node_modules/.pnpm/nuxt@4.6.2_@babel+plugin-sy_edd079e22ac5d4b554a3a507d5bc718e/node_modules/nuxt/dist/app/composables/router').navigateTo
   const nextTick: typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue').nextTick
+  const normalizeAnimoReply: typeof import('../../app/utils/animoReply').normalizeAnimoReply
   const onActivated: typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue').onActivated
   const onBeforeMount: typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue').onBeforeMount
   const onBeforeRouteLeave: typeof import('../../node_modules/.pnpm/vue-router@5.4.0_@vue+compi_81d8fcea8016f1d43ce90fd155c6f8eb/node_modules/vue-router').onBeforeRouteLeave
@@ -281,6 +282,7 @@ declare module 'vue' {
     readonly markRaw: UnwrapRef<typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue')['markRaw']>
     readonly navigateTo: UnwrapRef<typeof import('../../node_modules/.pnpm/nuxt@4.6.2_@babel+plugin-sy_edd079e22ac5d4b554a3a507d5bc718e/node_modules/nuxt/dist/app/composables/router')['navigateTo']>
     readonly nextTick: UnwrapRef<typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue')['nextTick']>
+    readonly normalizeAnimoReply: UnwrapRef<typeof import('../../app/utils/animoReply')['normalizeAnimoReply']>
     readonly onActivated: UnwrapRef<typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue')['onActivated']>
     readonly onBeforeMount: UnwrapRef<typeof import('../../node_modules/.pnpm/vue@3.5.44/node_modules/vue')['onBeforeMount']>
     readonly onBeforeRouteLeave: UnwrapRef<typeof import('../../node_modules/.pnpm/vue-router@5.4.0_@vue+compi_81d8fcea8016f1d43ce90fd155c6f8eb/node_modules/vue-router')['onBeforeRouteLeave']>

@@ -38,6 +38,7 @@ export { useAuth } from '../app/composables/useAuth';
 export { useCmsContent } from '../app/composables/useCmsContent';
 export { useImageUrl } from '../app/composables/useImageUrl';
 export { useTheme } from '../app/composables/useTheme';
+export { normalizeAnimoReply } from '../app/utils/animoReply';
 export { createApiAuth } from '../app/utils/api-auth';
 export { PRIVATE_API_PAGES, isPrivateApiPage } from '../app/utils/private-api-pages';
 export { useBoxesStore } from '../app/stores/boxes';
